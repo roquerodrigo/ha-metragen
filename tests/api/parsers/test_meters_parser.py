@@ -47,6 +47,15 @@ def test_rows_are_grouped_by_meter_in_chronological_order():
     ]
 
 
+def test_the_last_row_of_a_month_wins():
+    [meter] = _parse(ROW, ROW | {"Consumodiv": 1.0}, ROW | {"Mes": 6})
+    assert [(reading.month, reading.consumption) for reading in meter.readings] == [
+        (6, 6.1),
+        (7, 1.0),
+    ]
+    assert meter.yearly_consumption == 7.1
+
+
 @pytest.mark.parametrize("missing", [None, "", "n/d"])
 @pytest.mark.parametrize(
     ("name", "field"),
