@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResultType
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.metragen.const import DOMAIN
 from custom_components.metragen.exceptions import (
@@ -33,13 +33,13 @@ async def _start_user_flow(hass):
     )
 
 
-async def test_step_user_shows_form(hass, enable_custom_integrations):
+async def test_step_user_shows_form(hass):
     result = await _start_user_flow(hass)
     assert result["type"] == FlowResultType.FORM
     assert result["step_id"] == "user"
 
 
-async def test_step_user_success_creates_entry(hass, enable_custom_integrations):
+async def test_step_user_success_creates_entry(hass):
     with _patch_client() as mock:
         mock.return_value.async_login = AsyncMock(return_value=None)
         result = await _start_user_flow(hass)
@@ -51,7 +51,7 @@ async def test_step_user_success_creates_entry(hass, enable_custom_integrations)
     assert result["data"] == USER_INPUT
 
 
-async def test_step_user_success_sets_unique_id(hass, enable_custom_integrations):
+async def test_step_user_success_sets_unique_id(hass):
     with _patch_client() as mock:
         mock.return_value.async_login = AsyncMock(return_value=None)
         flow = await _start_user_flow(hass)
@@ -62,7 +62,7 @@ async def test_step_user_success_sets_unique_id(hass, enable_custom_integrations
     assert entry.unique_id == "user"
 
 
-async def test_step_user_duplicate_aborts(hass, enable_custom_integrations):
+async def test_step_user_duplicate_aborts(hass):
     with _patch_client() as mock:
         mock.return_value.async_login = AsyncMock(return_value=None)
         flow1 = await _start_user_flow(hass)
@@ -77,7 +77,7 @@ async def test_step_user_duplicate_aborts(hass, enable_custom_integrations):
     assert result["reason"] == "already_configured"
 
 
-async def test_step_user_auth_error_shows_auth(hass, enable_custom_integrations):
+async def test_step_user_auth_error_shows_auth(hass):
     with _patch_client() as mock:
         mock.return_value.async_login = AsyncMock(
             side_effect=MetragenApiClientAuthenticationError("bad")
@@ -90,9 +90,7 @@ async def test_step_user_auth_error_shows_auth(hass, enable_custom_integrations)
     assert result["errors"]["base"] == "auth"
 
 
-async def test_step_user_communication_error_shows_connection(
-    hass, enable_custom_integrations
-):
+async def test_step_user_communication_error_shows_connection(hass):
     with _patch_client() as mock:
         mock.return_value.async_login = AsyncMock(
             side_effect=MetragenApiClientCommunicationError("down")
@@ -105,7 +103,7 @@ async def test_step_user_communication_error_shows_connection(
     assert result["errors"]["base"] == "connection"
 
 
-async def test_step_user_generic_error_shows_unknown(hass, enable_custom_integrations):
+async def test_step_user_generic_error_shows_unknown(hass):
     with _patch_client() as mock:
         mock.return_value.async_login = AsyncMock(
             side_effect=MetragenApiClientError("oops")
@@ -127,14 +125,14 @@ def _existing_entry(hass) -> MockConfigEntry:
     return entry
 
 
-async def test_reauth_shows_confirm_form(hass, enable_custom_integrations):
+async def test_reauth_shows_confirm_form(hass):
     entry = _existing_entry(hass)
     result = await entry.start_reauth_flow(hass)
     assert result["type"] == FlowResultType.FORM
     assert result["step_id"] == "reauth_confirm"
 
 
-async def test_reauth_success_updates_entry(hass, enable_custom_integrations):
+async def test_reauth_success_updates_entry(hass):
     entry = _existing_entry(hass)
     with _patch_client() as mock:
         mock.return_value.async_login = AsyncMock(return_value=None)
@@ -147,7 +145,7 @@ async def test_reauth_success_updates_entry(hass, enable_custom_integrations):
     assert entry.data["password"] == "newpass"
 
 
-async def test_reauth_different_account_aborts(hass, enable_custom_integrations):
+async def test_reauth_different_account_aborts(hass):
     entry = _existing_entry(hass)
     with _patch_client() as mock:
         mock.return_value.async_login = AsyncMock(return_value=None)
@@ -162,7 +160,7 @@ async def test_reauth_different_account_aborts(hass, enable_custom_integrations)
     assert entry.data["password"] == "pass"
 
 
-async def test_reauth_auth_error_shows_auth(hass, enable_custom_integrations):
+async def test_reauth_auth_error_shows_auth(hass):
     entry = _existing_entry(hass)
     with _patch_client() as mock:
         mock.return_value.async_login = AsyncMock(
@@ -179,14 +177,14 @@ async def test_reauth_auth_error_shows_auth(hass, enable_custom_integrations):
 # --- Reconfiguração --------------------------------------------------------
 
 
-async def test_reconfigure_shows_form(hass, enable_custom_integrations):
+async def test_reconfigure_shows_form(hass):
     entry = _existing_entry(hass)
     result = await entry.start_reconfigure_flow(hass)
     assert result["type"] == FlowResultType.FORM
     assert result["step_id"] == "reconfigure"
 
 
-async def test_reconfigure_success_updates_entry(hass, enable_custom_integrations):
+async def test_reconfigure_success_updates_entry(hass):
     entry = _existing_entry(hass)
     with _patch_client() as mock:
         mock.return_value.async_login = AsyncMock(return_value=None)
@@ -199,7 +197,7 @@ async def test_reconfigure_success_updates_entry(hass, enable_custom_integration
     assert entry.data["password"] == "newpass"
 
 
-async def test_reconfigure_different_account_aborts(hass, enable_custom_integrations):
+async def test_reconfigure_different_account_aborts(hass):
     entry = _existing_entry(hass)
     with _patch_client() as mock:
         mock.return_value.async_login = AsyncMock(return_value=None)
@@ -214,9 +212,7 @@ async def test_reconfigure_different_account_aborts(hass, enable_custom_integrat
     assert entry.data["password"] == "pass"
 
 
-async def test_reconfigure_communication_error_shows_connection(
-    hass, enable_custom_integrations
-):
+async def test_reconfigure_communication_error_shows_connection(hass):
     entry = _existing_entry(hass)
     with _patch_client() as mock:
         mock.return_value.async_login = AsyncMock(
@@ -230,9 +226,7 @@ async def test_reconfigure_communication_error_shows_connection(
     assert result["errors"]["base"] == "connection"
 
 
-async def test_reconfigure_generic_error_shows_unknown(
-    hass, enable_custom_integrations
-):
+async def test_reconfigure_generic_error_shows_unknown(hass):
     entry = _existing_entry(hass)
     with _patch_client() as mock:
         mock.return_value.async_login = AsyncMock(
@@ -249,9 +243,7 @@ async def test_reconfigure_generic_error_shows_unknown(
 @pytest.mark.parametrize(
     "login_error", [None, MetragenApiClientAuthenticationError("bad")]
 )
-async def test_credential_check_closes_its_session(
-    hass, enable_custom_integrations, login_error
-):
+async def test_credential_check_closes_its_session(hass, login_error):
     session = AsyncMock()
     with (
         _patch_client() as mock,

@@ -25,19 +25,19 @@ updates:
       time: "09:00"
       timezone: "America/Sao_Paulo"
     groups:
+      # O harness é publicado pelo Home Assistant com o mesmo número de versão,
+      # então os dois sobem juntos. O ``hacs.json`` e o ``compose.yaml`` acompanham
+      # à mão: o tests/test_versions.py falha até eles terem a versão proposta.
+      home-assistant:
+        patterns:
+          - "homeassistant"
+          - "pytest-homeassistant"
       python-deps:
         patterns:
           - "*"
         exclude-patterns:
           - "homeassistant"
-          - "pytest-homeassistant-custom-component"
-    ignore:
-      # O Home Assistant e o harness de teste sobem juntos, à mão: o pin
-      # acompanha a chave ``homeassistant`` do hacs.json, e cada versão do
-      # pytest-homeassistant-custom-component fixa um Home Assistant exato,
-      # junto com pytest, pytest-asyncio e pytest-cov.
-      - dependency-name: "homeassistant"
-      - dependency-name: "pytest-homeassistant-custom-component"
+          - "pytest-homeassistant"
     commit-message:
       prefix: "deps"
       prefix-development: "deps-dev"

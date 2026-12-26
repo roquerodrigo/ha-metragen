@@ -27,7 +27,7 @@ de Energia.
 
 ## Requisitos
 
-- Home Assistant 2026.7.2 ou mais recente.
+- Home Assistant 2026.12.3 ou mais recente.
 - Um apartamento em condomínio atendido pela Metragen, com cadastro no Portal
   do Morador (formulário **Registre-se** do portal).
 - Acesso do Home Assistant à internet. Os dados vêm do site da Metragen.
@@ -43,10 +43,6 @@ de Energia.
    campo **Link do GitHub** e selecione **Adicionar**.
 2. Selecione **Instalar**.
 3. Reinicie o Home Assistant.
-
-O Marketplace vem com o Home Assistant 2026.11 e posteriores. Em versões
-anteriores, adicione este repositório ao HACS como repositório personalizado
-do tipo **Integração** e instale por lá.
 
 ### Manual
 

@@ -1,6 +1,6 @@
 services:
   homeassistant:
-    image: ghcr.io/home-assistant/home-assistant:2026.7.2
+    image: ghcr.io/home-assistant/home-assistant:2026.12.3
     container_name: ha-metragen
     restart: unless-stopped
     ports:
