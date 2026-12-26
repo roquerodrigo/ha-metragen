@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
     from homeassistant.core import HomeAssistant
 
-    from ..api import MetragenApiClient
+    from ..history import MetragenReadingsHistory
     from ..models import MetragenMeter, MetragenMeterReading, MetragenReadings
 
 MAX_HISTORY_YEARS = 10
@@ -57,57 +57,31 @@ class MetragenStatisticsImporter:
     idioma.
     """
 
-    def __init__(self, hass: HomeAssistant, client: MetragenApiClient) -> None:
-        """Vincula o importador à conta cujos medidores ele importa."""
+    def __init__(self, hass: HomeAssistant, history: MetragenReadingsHistory) -> None:
+        """Vincula o importador às leituras da conta."""
         self._hass = hass
-        self._client = client
-        self._listed: Mapping[int, MetragenReadings] = {}
+        self._history = history
+        self._previously_listed: Mapping[int, MetragenReadings] = {}
 
     async def async_import(
-        self,
-        meters: Iterable[MetragenMeter],
-        recent: Mapping[int, MetragenReadings],
+        self, meters: Iterable[MetragenMeter], current_year: int
     ) -> None:
-        """
-        Importa cada medidor, ou adia a importação quando o portal falha.
-
-        ``recent`` são os anos que a atualização acabou de consultar, a começar pelo
-        corrente. Os anos já encerrados não são consultados de novo.
-        """
-        current_year = max(recent)
-        previously_listed = self._listed
-        listed = {
-            year: readings
-            for year, readings in previously_listed.items()
-            if year < current_year - 1
-        } | dict(recent)
-        try:
-            for meter in meters:
-                await self._async_import_meter(
-                    meter, current_year, listed, previously_listed
-                )
-        except MetragenApiClientError as exception:
-            LOGGER.debug(
-                "Failed to fetch the reading history, retrying on the next refresh: %s",
-                exception,
-            )
-            return
-        self._listed = listed
+        """Importa cada medidor com as leituras conhecidas."""
+        for meter in meters:
+            await self._async_import_meter(meter, current_year)
+        self._previously_listed = self._history.years
 
     async def _async_import_meter(
-        self,
-        meter: MetragenMeter,
-        current_year: int,
-        listed: dict[int, MetragenReadings],
-        previously_listed: Mapping[int, MetragenReadings],
+        self, meter: MetragenMeter, current_year: int
     ) -> None:
         """Acerta as duas séries de um medidor com os meses que o portal informa."""
         consumption_id = f"{DOMAIN}:{meter.slug}_{meter.kind}"
         cost_id = f"{consumption_id}_cost"
         stored_consumption = await self._async_stored_rows(consumption_id)
-        await self._async_complete_history(listed, current_year, stored_consumption)
-        readings = _readings_of(meter, listed)
-        previous_readings = _readings_of(meter, previously_listed)
+        if not await self._async_complete_history(current_year, stored_consumption):
+            return
+        readings = _readings_of(meter, self._history.years)
+        previous_readings = _readings_of(meter, self._previously_listed)
         device_name = self._device_name(meter)
         self._import_series(
             self._metadata(
@@ -139,21 +113,30 @@ class MetragenStatisticsImporter:
         )
 
     async def _async_complete_history(
-        self,
-        listed: dict[int, MetragenReadings],
-        current_year: int,
-        stored: list[MetragenSeriesRow],
-    ) -> None:
-        """Consulta os anos anteriores que ainda podem ter meses fora da série."""
+        self, current_year: int, stored: list[MetragenSeriesRow]
+    ) -> bool:
+        """
+        Consulta os anos que ainda podem ter meses fora da série.
+
+        Retorna se dá para importar. O ano anterior é conferido de novo nas próximas
+        atualizações, então uma falha só nele não segura os meses do ano corrente. Os
+        mais antigos só são procurados até haver uma linha guardada depois deles, e
+        por isso a falha de um deles adia a importação.
+        """
+        previous_year = current_year - 1
         oldest_year = current_year - MAX_HISTORY_YEARS
         if stored:
             last_stored_year, _ = month_of(stored[-1].start)
-            oldest_year = max(oldest_year, min(last_stored_year, current_year - 1))
-        for year in range(current_year - 1, oldest_year - 1, -1):
-            if year not in listed:
-                listed[year] = await self._client.async_get_readings(year)
-            if not listed[year].meters:
-                return
+            oldest_year = max(oldest_year, min(last_stored_year, previous_year))
+        for year in range(previous_year, oldest_year - 1, -1):
+            try:
+                readings = await self._history.async_get_year(year)
+            except MetragenApiClientError as exception:
+                LOGGER.debug("Incomplete reading history: %s", exception)
+                return oldest_year == previous_year
+            if not readings.meters:
+                break
+        return True
 
     def _import_series(
         self, metadata: StatisticMetaData, rows: list[MetragenSeriesRow]
