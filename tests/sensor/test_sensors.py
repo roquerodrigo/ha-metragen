@@ -105,8 +105,8 @@ async def test_meters_listed_later_are_added(hass, setup_integration, sample_pay
     assert state.state == "1.0"
 
 
-async def test_meters_dropped_by_the_portal_become_unavailable(
-    hass, setup_integration, sample_payload
+async def test_meters_dropped_by_the_portal_are_unavailable_until_they_return(
+    hass, setup_integration, sample_payload, caplog
 ):
     coordinator = setup_integration.runtime_data.coordinator
     remaining = {k: v for k, v in sample_payload.items() if k != "water_af1234"}
@@ -114,6 +114,12 @@ async def test_meters_dropped_by_the_portal_become_unavailable(
     await hass.async_block_till_done()
     state = _state_by_unique_id(hass, setup_integration, "water_af1234_reading")
     assert state.state == "unavailable"
+
+    coordinator.async_set_updated_data(sample_payload)
+    await hass.async_block_till_done()
+    state = _state_by_unique_id(hass, setup_integration, "water_af1234_reading")
+    assert state.state == "86.35"
+    assert "does not generate unique IDs" not in caplog.text
 
 
 async def test_a_value_the_portal_does_not_inform_is_unknown(hass, setup_integration):
