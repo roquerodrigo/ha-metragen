@@ -1,8 +1,7 @@
 """Cliente do portal do morador Metragen."""
 
 import asyncio
-import re
-import socket
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import aiohttp
@@ -13,15 +12,15 @@ from .exceptions import (
     MetragenApiClientAuthenticationError,
     MetragenApiClientCommunicationError,
     MetragenApiClientError,
+    MetragenApiClientSessionExpiredError,
 )
 from .parsers import parse_meters
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-_URL_QUERY_STRING = re.compile(r"\?\S*")
+REQUEST_TIMEOUT_SECONDS = 30
 _LOGIN_FORM_MARKER = 'name="Senhaportal"'
-_REQUEST_TIMEOUT_SECONDS = 30
 _GRID_READ_FORM: Mapping[str, str] = {
     "sort": "",
     "page": "1",
@@ -29,18 +28,6 @@ _GRID_READ_FORM: Mapping[str, str] = {
     "group": "",
     "filter": "",
 }
-
-
-def _sanitized_error_text(exception: BaseException) -> str:
-    """
-    Remove a query string das URLs no texto de erro antes que ele chegue ao log.
-
-    Bibliotecas de cliente HTTP citam a URL da requisição nas mensagens de
-    exceção, e o Home Assistant grava no log a mensagem de um ``UpdateFailed``
-    a cada atualização que falha. A query string é ocultada na saída, em vez de
-    confiar que todo ponto de chamada futuro se lembre disso.
-    """
-    return _URL_QUERY_STRING.sub("?<redacted>", str(exception))
 
 
 class MetragenApiClient:
@@ -62,17 +49,16 @@ class MetragenApiClient:
         password: str,
         session: aiohttp.ClientSession,
     ) -> None:
-        """Inicializa."""
+        """Inicializa o cliente sem se conectar."""
         self._username = username
         self._password = password
         self._session = session
 
     async def async_login(self) -> None:
         """Autentica no portal, levantando erro quando ele rejeita as credenciais."""
-        landing_page = await self._request_text(
-            "post",
-            f"{API_BASE_URL}/Portal/AcessoAoPortal",
-            data={"Morador_id": self._username, "Senhaportal": self._password},
+        landing_page = await self._async_post(
+            "AcessoAoPortal",
+            {"Morador_id": self._username, "Senhaportal": self._password},
         )
         if _LOGIN_FORM_MARKER in landing_page:
             msg = "Failed to log in: the portal rejected the credentials"
@@ -80,66 +66,65 @@ class MetragenApiClient:
         LOGGER.debug("Logged in to the Metragen portal")
 
     async def async_get_readings(self, year: int) -> MetragenReadings:
-        """Busca os medidores de água e gás de um ano, fazendo login quando preciso."""
-        try:
-            return await self._fetch_readings(year)
-        except MetragenApiClientAuthenticationError:
-            LOGGER.debug("Portal session missing or expired; logging in")
-            await self.async_login()
-            return await self._fetch_readings(year)
+        """
+        Busca os medidores de água e gás de um ano, fazendo login quando preciso.
 
-    async def _fetch_readings(self, year: int) -> MetragenReadings:
+        Só o formulário de login rejeita as credenciais. Um grid que continua vazio
+        depois de um login aceito é um problema do portal, e não da senha.
+        """
+        try:
+            return await self._async_fetch_readings(year)
+        except MetragenApiClientSessionExpiredError:
+            LOGGER.debug("Portal session missing or expired; logging in")
+        await self.async_login()
+        return await self._async_fetch_readings(year)
+
+    async def _async_fetch_readings(self, year: int) -> MetragenReadings:
         """Seleciona o ano na sessão do portal e lê os dois grids de medidores."""
-        await self._request_text("post", f"{API_BASE_URL}/Portal/AreaMorador", data={})
-        await self._request_text(
-            "post",
-            f"{API_BASE_URL}/Portal/FiltroAno",
-            data={"ano": str(year)},
-        )
-        water = await self._read_grid(f"{API_BASE_URL}/Portal/LeiturasMorador_Read")
-        gas = await self._read_grid(f"{API_BASE_URL}/Portal/LeiturasMoradorGas_Read")
+        await self._async_post("AreaMorador", {})
+        await self._async_post("FiltroAno", {"ano": str(year)})
+        water = await self._async_read_grid("LeiturasMorador_Read")
+        gas = await self._async_read_grid("LeiturasMoradorGas_Read")
         return MetragenReadings(
             water=parse_meters(MetragenMeterKind.WATER, water),
             gas=parse_meters(MetragenMeterKind.GAS, gas),
         )
 
-    async def _read_grid(self, url: str) -> str:
+    async def _async_read_grid(self, endpoint: str) -> str:
         """Lê um grid Kendo, tratando corpo vazio como sessão expirada."""
-        text = await self._request_text("post", url, data=_GRID_READ_FORM)
+        text = await self._async_post(endpoint, _GRID_READ_FORM)
         if not text.strip():
-            msg = (
-                "Failed to read the meter grid: the portal session is not authenticated"
-            )
-            raise MetragenApiClientAuthenticationError(msg)
+            msg = f"Failed to fetch {endpoint}: the portal session is not authenticated"
+            raise MetragenApiClientSessionExpiredError(msg)
         return text
 
-    async def _request_text(
-        self,
-        method: str,
-        url: str,
-        data: Mapping[str, str] | None = None,
-    ) -> str:
-        """Faz uma requisição HTTP e retorna o corpo da resposta como texto."""
-        try:
-            async with asyncio.timeout(_REQUEST_TIMEOUT_SECONDS):
-                response = await self._session.request(
-                    method=method,
-                    url=url,
-                    data=data,
-                )
-                response.raise_for_status()
-                return await response.text()
+    async def _async_post(self, endpoint: str, form: Mapping[str, str]) -> str:
+        """
+        Envia um formulário ao portal e retorna o corpo da resposta.
 
-        except TimeoutError as exception:
-            detail = _sanitized_error_text(exception)
-            msg = f"Timeout error fetching information - {detail}"
-            raise MetragenApiClientCommunicationError(msg) from exception
-        except (aiohttp.ClientError, socket.gaierror) as exception:
-            detail = _sanitized_error_text(exception)
-            msg = f"Error fetching information - {detail}"
-            raise MetragenApiClientCommunicationError(msg) from exception
-        except MetragenApiClientError:
-            raise
-        except Exception as exception:
-            msg = f"Failed to process the API response: {exception}"
-            raise MetragenApiClientError(msg) from exception
+        Os erros citam só o endpoint e são levantados com ``from None``: o aiohttp cita
+        a URL nas mensagens dele, e um redirecionamento do login pode levar dados da
+        sessão na query string.
+        """
+        try:
+            async with (
+                asyncio.timeout(REQUEST_TIMEOUT_SECONDS),
+                self._session.post(
+                    f"{API_BASE_URL}/Portal/{endpoint}", data=form
+                ) as response,
+            ):
+                if response.status >= HTTPStatus.BAD_REQUEST:
+                    msg = f"Failed to fetch {endpoint}: HTTP {response.status}"
+                    raise MetragenApiClientCommunicationError(msg)
+                return await response.text()
+        except TimeoutError:
+            msg = (
+                f"Failed to fetch {endpoint}: no answer in {REQUEST_TIMEOUT_SECONDS} s"
+            )
+            raise MetragenApiClientCommunicationError(msg) from None
+        except (aiohttp.ClientError, OSError) as exception:
+            msg = f"Failed to fetch {endpoint}: {type(exception).__name__}"
+            raise MetragenApiClientCommunicationError(msg) from None
+        except ValueError:
+            msg = f"Failed to fetch {endpoint}: the answer is not readable"
+            raise MetragenApiClientError(msg) from None
