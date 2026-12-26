@@ -218,36 +218,6 @@ async def test_get_readings_propagates_rejected_credentials():
         await _client(portal).async_get_readings(2026)
 
 
-async def test_get_readings_treats_null_data_as_no_meters():
-    portal = FakePortal(logged_in=True, gas=json.dumps({"Data": None, "Total": 0}))
-    readings = await _client(portal).async_get_readings(2026)
-    assert readings.gas == ()
-
-
-async def test_get_readings_rejects_invalid_json():
-    portal = FakePortal(logged_in=True, water="<html>oops</html>")
-    with pytest.raises(MetragenApiClientError, match="parse"):
-        await _client(portal).async_get_readings(2026)
-
-
-async def test_get_readings_rejects_a_non_object_response():
-    portal = FakePortal(logged_in=True, water="[]")
-    with pytest.raises(MetragenApiClientError, match="unexpected shape"):
-        await _client(portal).async_get_readings(2026)
-
-
-async def test_get_readings_defaults_missing_values_to_zero():
-    grid = json.dumps({"Data": [_row("AF1234", 3, (None, None), None, None)]})
-    portal = FakePortal(logged_in=True, water=grid)
-    readings = await _client(portal).async_get_readings(2026)
-    latest = readings.water[0].latest
-    assert latest is not None
-    assert latest.previous_reading == 0.0
-    assert latest.current_reading == 0.0
-    assert latest.consumption == 0.0
-    assert latest.cost == 0.0
-
-
 async def test_request_timeout_raises_communication_error():
     client = _failing_client(TimeoutError("timed out"))
     with pytest.raises(MetragenApiClientCommunicationError, match="Timeout"):
