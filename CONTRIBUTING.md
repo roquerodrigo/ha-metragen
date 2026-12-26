@@ -55,7 +55,7 @@ Rode antes de abrir um pull request. O CI roda as mesmas, e o
 ```bash
 uv run ruff format --check .              # formatação
 uv run ruff check .                       # lint
-uv run mypy custom_components/metragen    # tipos
+uv run mypy                               # tipos
 uv run pytest                             # testes, a cobertura precisa ficar em 90 % ou mais
 ```
 
@@ -67,22 +67,19 @@ Leia o [CODE_STYLE.md](CODE_STYLE.md) antes de criar ou reorganizar código.
 
 ```
 custom_components/metragen/
-├── __init__.py        # setup, unload, reload e exclusão de dispositivos
-├── api.py             # cliente do Portal do Morador: login, seleção de ano, leitura dos grids
+├── __init__.py        # setup, unload e exclusão de dispositivos
+├── api/               # cliente do Portal do Morador, parsers das respostas e exceções
 ├── brand/             # ícones da integração
 ├── config_flow.py     # passos user, reauth e reconfigure
-├── const.py           # domínio, URL do portal e intervalo de consulta padrão
-├── coordinator.py     # atualização com fallback de ano e carência de 24 horas para quedas
-├── data/              # um TypedDict ou dataclass por arquivo, aliases de tipo no __init__.py
+├── const.py           # domínio, URL do portal e intervalos
+├── coordinators/      # atualização com fallback de ano e tolerância de 24 horas para quedas
 ├── diagnostics.py     # diagnóstico com login, senha e códigos de medidor ocultados
-├── entity.py          # entidade base vinculada a um medidor
-├── exceptions/        # um arquivo por exceção
-├── icons.json         # ícones das entidades
+├── entities/          # entidade base vinculada a um medidor
+├── flows/             # options flow e formulário das credenciais
 ├── manifest.json
-├── options_flow.py    # intervalo de consulta
-├── repairs.py         # plataforma de reparos
+├── models/            # tipos de dados, agrupados por assunto
 ├── sensor/            # um arquivo por sensor
-├── statistics.py      # importação do histórico mensal para as estatísticas de longo prazo
+├── statistics/        # importação do histórico mensal para as estatísticas de longo prazo
 └── translations/      # en.json e pt-BR.json
 ```
 

@@ -2,7 +2,7 @@
 
 Convenções de estilo do projeto `ha-metragen`. Antes de commitar, rode
 `uv run ruff format --check .`, `uv run ruff check .` e
-`uv run mypy custom_components/metragen` — todos devem terminar sem erros.
+`uv run mypy` — todos devem terminar sem erros.
 Em seguida vem o `uv run pytest` (com o gate de 90 % de cobertura).
 
 **Sempre leia este arquivo antes de adicionar ou reestruturar código.**
@@ -35,123 +35,120 @@ o português do Brasil é o idioma do repositório.
 
 ## Organização dos arquivos
 
-- **Uma classe de nível superior por arquivo — inclusive TypedDicts e
-  dataclasses.** Várias classes semanticamente relacionadas (famílias de
-  exceções, entidades de sensor de uma plataforma, os payloads tipados e os
-  dados de runtime) são agrupadas em um diretório de pacote, com uma classe por
-  submódulo e um `__init__.py` que reexporta os símbolos públicos.
-  - Exemplo: `exceptions/` contém `api_client_error.py`,
-    `api_client_communication_error.py`, `api_client_authentication_error.py`,
-    além do `__init__.py`.
-  - Exemplo: `data/` contém `post.py`, `config_data.py`, `options_data.py`,
-    `diagnostics_entry.py`, `diagnostics_payload.py`, `runtime.py`, além de um
-    `__init__.py`. Todo TypedDict e toda dataclass ganha o próprio arquivo — um
-    `data.py` plano com várias classes é dívida de migração, não um layout
-    válido.
-  - **Flexibilizações**: um TypedDict ou alias `type` consumido por um único
-    módulo pode morar nesse módulo em vez de ter arquivo próprio, e dataclasses
-    folha que descrevem fragmentos do mesmo payload podem dividir um módulo. O
-    layout de pacote com uma classe por submódulo volta a ser o padrão assim
-    que um formato é compartilhado entre módulos.
-- **Aliases `type` são a exceção: moram em `data/__init__.py`**, junto das
-  reexportações (`JsonPrimitive`, `JsonValue`, `JsonObject`,
-  `MetragenConfigEntry`), e não em arquivos próprios.
-- **Funções auxiliares** podem morar no mesmo arquivo da única classe que as
-  usa (ex.: `_verify_response_or_raise` em `api.py`).
-- **O `__init__.py` do pacote da integração** liga `async_setup_entry`,
-  `async_unload_entry`, `async_reload_entry` e nada mais.
+- **A raiz da integração só tem os módulos que o Home Assistant procura pelo
+  nome** (`__init__.py`, `config_flow.py`, `diagnostics.py`), além do `const.py`.
+  Todo o resto fica em um pacote com o nome do seu conceito:
+
+  | Pacote | Contém |
+  |---|---|
+  | `api/` | o cliente do Portal do Morador: `client.py`, `parsers/` (resposta para modelo) e `exceptions/` |
+  | `coordinators/` | um coordinator por arquivo |
+  | `entities/` | a entidade base |
+  | `flows/` | o options flow e o formulário das credenciais |
+  | `models/` | os tipos de dados, agrupados por assunto (`meter/`, `config/`, `diagnostics/`) |
+  | `sensor/` | uma entidade por arquivo, e o `__init__.py` com `PARALLEL_UPDATES` e `async_setup_entry` |
+  | `statistics/` | a importação do histórico mensal para as estatísticas |
+
+- **Uma classe de nível superior por arquivo, sem exceções**: entidades, modelos,
+  TypedDicts, enums e exceções. Uma plataforma é um pacote mesmo com uma única
+  entidade.
+- Agrupe por conceito e depois por tipo. Divida um pacote que comece a misturar
+  dois assuntos, e não repita o nome dele nos arquivos de dentro
+  (`models/meter/kind.py`, não `meter_kind.py`).
+- Um pacote reexporta no `__init__.py` o que é usado fora dele, e quem está fora
+  importa do pacote, não do arquivo.
+- Uma função auxiliar fica no arquivo da classe que a utiliza, ou em um arquivo
+  com o nome do que ela faz. Aliases `type` ficam junto do modelo que descrevem;
+  os de JSON, em `models/json_types.py`.
+- **O `__init__.py` do pacote da integração** conecta `async_setup_entry`,
+  `async_unload_entry` e `async_remove_config_entry_device`, e nada mais.
+
+## Modelos
+
+- Um modelo é um **valor limpo**: `@dataclass(frozen=True, slots=True)` com
+  campos e, no máximo, properties que só os leem.
+- Nenhuma conversão dentro dele (`from_api`, `to_dict`), nenhum I/O e nada do Home
+  Assistant. O parser em `api/parsers/` transforma a resposta no modelo e confere os
+  tipos.
+- **Um número que o portal não informa é `None`, nunca 0.** Um 0 na leitura do
+  medidor somaria o contador inteiro às estatísticas quando a leitura voltasse. Um
+  total que depende de um valor ausente também é `None`.
+- **Uma linha ilegível não derruba as outras**, e um grid em que nada se aproveita
+  levanta um erro, em vez de passar por vazio.
+- `TypedDict` só para o que é JSON de verdade: os dados e as opções da entry e os
+  diagnósticos.
 
 ## Entidades: uma classe por entidade
 
-- **Uma classe por entidade.** Toda entidade ganha a sua classe dedicada — nunca
-  compartilhe uma classe genérica parametrizada por uma subclasse de
+- **Uma classe por entidade.** Toda entidade tem a sua própria classe dedicada —
+  nunca compartilhe uma classe genérica parametrizada por uma subclasse de
   `EntityDescription` com campos chamáveis como `value_fn` ou `action_fn`.
-  Codifique o comportamento da entidade diretamente na classe, com `@property`
-  e constantes `_attr_*` no nível da classe (ou uma instância simples de
-  `EntityDescription` atribuída no nível da classe).
-  - Não escreva uma subclasse `<DOMAIN><Platform>Description` com um campo
-    `value_fn` / `action_fn`.
-  - Escreva `<DOMAIN><Name><Platform>` (ex.: `MetragenStatusSensor`,
-    `MetragenCancelButton`, `MetragenDoorBinarySensor`).
+  Codifique o comportamento da entidade diretamente na classe, via `@property` e
+  constantes `_attr_*` de nível de classe.
 - O motivo: cada entidade é um contrato distinto; misturá-las em uma classe
-  genérica esconde o contrato atrás de indireção e desestimula o refinamento
-  por entidade (ícones, atributos de estado, lógica própria).
-- **Os ícones das entidades ficam no `icons.json`**
-  (`entity.<platform>.<translation_key>.default`), indexados pela
-  `translation_key` da entidade — não em `_attr_icon`. O arquivo de ícones
-  aceita variantes por estado e por faixa e mantém a apresentação fora do
-  Python.
+  genérica esconde o contrato atrás de indireção e desestimula o refinamento por
+  entidade (ícones, atributos de estado, lógica própria).
+- **Tudo o que descreve a entidade fica na classe dela**, inclusive o ícone
+  (`_attr_icon`, ou uma propriedade `icon` quando ele acompanha o estado). Só o
+  nome e os textos de estado ficam em `translations/`, um por idioma.
 
 ## Nomenclatura
 
 - Classes públicas têm o prefixo `Metragen`.
 - Entidades concretas de plataforma terminam com o tipo da entidade:
-  `MetragenSensor`, `MetragenBinarySensor`,
-  `MetragenSwitch`.
+  `MetragenReadingSensor`, `MetragenMonthlyCostSensor`.
 - Classes de exceção terminam com `Error`: `MetragenApiClientError`,
-  `…CommunicationError`, `…AuthenticationError`.
-- Atributos / funções privados têm o prefixo `_`.
+  `…CommunicationError`, `…AuthenticationError`, `…SessionExpiredError`.
+- Atributos e funções privados têm o prefixo `_`.
 
 ## Tipagem
 
-**Tipagem estrita. Sem genéricos, sem `Any`.** O mypy (`uv run mypy custom_components/metragen`) garante isso.
+**Tipagem estrita. Sem genéricos, sem `Any`.** O mypy (`uv run mypy`) impõe isso.
 
 Proibidos: `typing.Any`, `object` como tipo de valor, `dict` / `list` / `tuple` /
 `set` sem parâmetros, `dict[str, Any]`, `Mapping[str, Any]`.
 
 Obrigatórios:
 
-- `TypedDict` para formatos conhecidos de dict / JSON (veja no pacote `data/` os
-  exemplos canônicos: `MetragenPost`, `MetragenConfigData`,
-  `MetragenOptionsData`, `MetragenDiagnosticsPayload`,
-  um por arquivo).
-- `@dataclass` para registros estruturados (`MetragenData` em
-  `data/runtime.py`).
-- Aliases `type` nomeados para formatos recursivos / compartilhados —
-  `JsonPrimitive`, `JsonValue`, `JsonObject` em `data/__init__.py`.
+- Dataclasses imutáveis para os modelos e `TypedDict` para o que é JSON de
+  verdade (veja "Modelos").
+- Aliases `type` nomeados para estruturas recursivas / compartilhadas —
+  `JsonPrimitive`, `JsonValue`, `JsonObject` em `models/json_types.py`.
 - `frozenset[str]` / `tuple[str, ...]` para coleções fixas de strings.
 - `cast("TypedDictName", value)` nas fronteiras com o framework do HA que nos
-  entregam um tipo permissivo (ex.: `entry.data` é `MappingProxyType[str, Any]`).
+  entregam um tipo permissivo (por exemplo, `entry.data` é
+  `MappingProxyType[str, Any]`).
 
-Ao restringir a assinatura de um callback fornecido pelo HA (ex.:
-`async_step_user`), o mypy acusa `[override]` (violação de Liskov). Adicione
-`# type: ignore[override]` com um comentário de uma linha explicando a
-restrição deliberada — o `config_flow.py` traz o exemplo canônico.
+Ao estreitar a assinatura de um callback fornecido pelo HA (por exemplo,
+`async_step_user`), o mypy reporta `[override]` (violação de Liskov). Adicione
+`# type: ignore[override]` com um comentário de uma linha explicando o
+estreitamento deliberado — veja o `config_flow.py` para o exemplo canônico.
 
-## Properties e `__init__`
+## Propriedades e `__init__`
 
-- **Prefira sempre `@property`** a atribuir valores `_attr_*` no `__init__`.
-  Properties são calculadas sob demanda a partir dos campos guardados na classe
-  pai (ex.: `self.coordinator`, `self.entity_description`).
+- **Um valor fixo é uma constante `_attr_*` da classe; um valor que pode mudar é
+  uma `@property`.** `translation_key`, `icon`, `device_class`, `state_class` e
+  `entity_category` são constantes; `unique_id`, `device_info`, `available`, o
+  estado e os atributos são properties.
+- **Nunca atribua `_attr_*` no `__init__` nem em um método.** O estado que a
+  própria entidade guarda é um campo privado lido por uma property.
 - Quando o corpo do `__init__` só chamaria `super().__init__(...)`, omita o
-  `__init__` e deixe o Python herdar o da classe pai.
-- Constantes no nível da classe, como `_attr_attribution = ATTRIBUTION` e
-  `_attr_has_entity_name = True`, são aceitáveis — não dependem do estado da
-  instância.
+  `__init__` por completo e deixe o Python herdar o da classe pai.
 
 ## Imports
 
-- Comece todo módulo com `from __future__ import annotations`, para que as
-  anotações de tipo virem strings avaliadas sob demanda e o custo em runtime
-  dos imports sob `if TYPE_CHECKING` seja zero.
-- Imports relativos dentro do mesmo pacote (`from .module import …`) são o
-  padrão.
-- Mova os imports usados só para tipos para um bloco `TYPE_CHECKING` (Ruff
-  `TC001`/`TC003`):
-
-  ```python
-  from __future__ import annotations
-  from typing import TYPE_CHECKING
-
-  if TYPE_CHECKING:
-      from collections.abc import Mapping
-      from .data import MetragenConfigData
-  ```
-
-- Comentários `noqa` ficam reservados a restrições inevitáveis do framework
-  (ex.: `# noqa: ARG001` para parâmetros de callback do HA que precisam existir
-  mas não são usados). Documente o motivo na própria linha se não for óbvio.
-  Nunca silencie só para "deixar o ruff feliz" — corrija o código.
+- Sem `from __future__ import annotations`. O Python 3.14 só avalia as anotações
+  quando elas são lidas, então um nome importado sob `TYPE_CHECKING` dispensa
+  aspas. As aspas permanecem em `cast("Name", value)` e nos colchetes de uma
+  classe base.
+- Imports relativos (`from .module import …`, `from ..models import …`) são o
+  padrão, e o `TID252` é ignorado no projeto inteiro.
+- Mova os imports usados apenas para tipagem para um bloco `TYPE_CHECKING`
+  (Ruff `TC001`/`TC003`).
+- Comentários `noqa` são reservados a restrições inevitáveis do framework (por
+  exemplo, `# noqa: ARG001` para parâmetros de callback do HA que precisam
+  existir mas ficam sem uso). Documente o motivo na própria linha quando não for
+  óbvio. Nunca silencie uma regra para "agradar o ruff" — corrija o código.
 
 ## Docstrings
 
@@ -179,10 +176,10 @@ restrição deliberada — o `config_flow.py` traz o exemplo canônico.
 
 ## Logging
 
-- Todo módulo usa o `LOGGER` do pacote, definido em `const.py`
+- Cada módulo usa o `LOGGER` do pacote, definido em `const.py`
   (`LOGGER: Logger = getLogger(__package__)`); nunca chame
   `logging.getLogger(...)` de forma avulsa.
-- As mensagens de log são código e ficam em inglês.
+- As mensagens de log são escritas em inglês (veja "Idioma").
 - Use **formatação `%` preguiçosa**, nunca f-strings — elas forçam a
   interpolação mesmo quando o nível está filtrado:
 
@@ -192,69 +189,65 @@ restrição deliberada — o `config_flow.py` traz o exemplo canônico.
   ```
 
 - Níveis:
-  - `debug` — resumos de buscas bem-sucedidas, diagnóstico de cada consulta.
-  - `info` — ciclo de vida pontual (setup concluído, fluxo de reauth iniciado).
-  - `warning` — falhas recuperáveis (erro transitório da API, uso de fallback).
+  - `debug` — o que se repete a cada consulta: resumos, linhas ignoradas e falhas
+    dentro do período de tolerância. Depois dele, o próprio coordinator registra a
+    falha uma vez, e a volta também.
+  - `info` — eventos únicos do ciclo de vida.
+  - `warning` — uma condição recuperável que o usuário precisa conhecer e que não se
+    repete a cada consulta.
   - `error` / `exception` — irrecuperável no ciclo atual; use `exception` com
-    exceções capturadas dentro de blocos `except` para ter o traceback completo.
-- Nunca logue segredos (`token`, `password`, `key`, headers completos). O
-  mapeamento `Coordinator → UpdateFailed` deve engolir a forma em string da
-  exceção original quando ela puder expô-los.
+    exceções capturadas dentro de blocos `except` para ter o traceback
+    completo.
+- Nunca registre segredos, nem URLs, formulários ou respostas inteiras. Quando a
+  exceção original pode citá-los, levante a nossa com `from None`: com
+  `from exception` o traceback ainda os imprime.
+- O que os diagnósticos escondem também não vai para o log, a começar pelo código
+  do medidor: os usuários anexam os dois a issues públicas.
 
 ## Mensagens de erro
 
 - Formato: `"Failed to <verb> <object>: <cause>"`, em que `<cause>` é a exceção
-  ou um motivo curto. Mantenha-as curtas e fáceis de buscar com grep.
-- Valide as entradas antes da chamada de rede, para que os erros mostrados ao
-  usuário apontem para a entrada ruim e não para um traceback posterior
-  (`config_flow._validate` rejeita credenciais malformadas antes de contatar a
-  API).
+  ou um motivo curto. Mantenha-as curtas e fáceis de achar com grep.
 - As exceções próprias seguem a mesma hierarquia:
-  `MetragenApiClientError` (base) → `…CommunicationError` (timeout, conexão,
-  DNS) e `…AuthenticationError` (401/403). Encapsule os erros brutos de origem
-  na fronteira do cliente da API; tudo acima só captura a hierarquia própria.
+  `MetragenApiClientError` (base) → `…CommunicationError` (timeout, conexão, DNS,
+  status HTTP de erro), `…AuthenticationError` (só o formulário de login recusando
+  as credenciais) e `…SessionExpiredError` (o portal respondeu como a quem não
+  entrou). Encapsule os erros brutos na fronteira do cliente da API, inclusive os da
+  leitura das respostas; tudo acima só captura a hierarquia própria.
+- As mensagens citam o endpoint, nunca a URL completa, e dizem o motivo mesmo quando
+  a exceção original não tem texto, como num timeout.
 
 ## Coordinator e dados de runtime
 
 - Todo o estado da API passa por `entry.runtime_data: MetragenData`
-  (`data/runtime.py`). Nunca guarde estado da integração em `hass.data` — o
-  `runtime_data` é descartado automaticamente no unload; o padrão legado
-  `hass.data[DOMAIN][entry_id]`, não.
-- O coordinator é tipado como `DataUpdateCoordinator[MetragenPost]` (ou o
-  TypedDict que for o seu payload real). `_async_update_data` retorna o payload
-  tipado.
-- Use `await coordinator.async_config_entry_first_refresh()` durante o
-  `async_setup_entry` (não `async_refresh()`) — uma primeira atualização que
-  falha levanta `ConfigEntryNotReady`, e o HA tenta de novo com backoff
-  automaticamente.
-- Passe `always_update=False` ao coordinator quando o TypedDict do payload se
-  compara bem com `__eq__`; o HA então pula os callbacks dos listeners e as
-  escritas de estado quando os dados não mudaram.
-- Use `self.async_contexts()` dentro de `_async_update_data` para limitar o
-  trabalho de API às entidades inscritas no momento — entidades desabilitadas
-  não devem gerar chamadas de rede.
+  (`models/runtime_data.py`), que guarda só o que as entidades e os diagnósticos
+  leem. Nunca guarde estado da integração em `hass.data`.
+- O `MetragenPortalCoordinator` é tipado com o seu payload
+  (`DataUpdateCoordinator["MetragenPayload"]`) e recebe a entry e o cliente no
+  construtor. Ele usa `always_update=False`, porque os medidores se comparam por
+  valor.
 - Mapeamento de erros dentro de `_async_update_data`:
-  - Erros de comunicação → `raise UpdateFailed("Failed to …: %s" % err)`. Passe
-    `retry_after=<seconds>` quando a origem sinalizar um backoff explícito (ex.:
-    HTTP 429 `Retry-After`).
-  - Erros de autenticação → `raise ConfigEntryAuthFailed(...)` — o HA cancela as
-    próximas atualizações e inicia o fluxo `SOURCE_REAUTH`.
-  - Nunca deixe strings brutas de exceções de origem chegarem ao `UpdateFailed`
-    quando puderem carregar tokens; converta para uma mensagem sanitizada no
-    cliente da API.
+  - Erros do cliente devolvem os últimos dados conhecidos durante
+    `FAILURE_GRACE_PERIOD` (24 h) e só viram `UpdateFailed` depois disso.
+  - Erros de autenticação → `ConfigEntryAuthFailed` — o HA cancela as próximas
+    atualizações e inicia o fluxo `SOURCE_REAUTH`.
+  - Os dois levam uma `translation_key`, porque aparecem na página da integração.
 
-## Config / opções / reparos / diagnóstico
+## Config / opções / diagnóstico
 
-- O `config_flow.py` traz os passos `user`, `reauth`, `reauth_confirm` e
-  `reconfigure`, todos compartilhando um helper `_validate` e um construtor
-  `_credentials_schema`.
-- O `options_flow.py` contém a única classe `MetragenOptionsFlow`. Novas chaves
-  de opção entram no TypedDict `MetragenOptionsData`, em
-  `data/options_data.py`.
-- O `repairs.py` expõe `async_create_fix_flow`. Helpers de exemplo como
-  `async_raise_deprecated_api_issue` mostram como registrar issues a partir de
-  qualquer ponto da integração.
-- O `diagnostics.py` retorna `MetragenDiagnosticsPayload`. As chaves sensíveis
+- O `config_flow.py` contém os passos `user`, `reauth`, `reauth_confirm` e
+  `reconfigure`, todos compartilhando um único `_async_validate` e o formulário de
+  `flows/credentials_schema.py`.
+- O `flows/options_flow.py` contém o `MetragenOptionsFlow`, um
+  `OptionsFlowWithReload`. Não registre um update listener: junto com o
+  `async_update_reload_and_abort` ele recarrega a entry duas vezes. Novas chaves de
+  opção entram no TypedDict `MetragenOptionsData`, em
+  `models/config/options_data.py`; o formulário grava números com casas decimais.
+- Não há plataforma de reparos. Ela só entra junto com um problema real que a
+  integração detecte: `repairs.py` com o `async_create_fix_flow` e as strings da
+  issue em `issues.<issue_id>` nos arquivos de tradução.
+- O `diagnostics.py` retorna `MetragenDiagnosticsPayload`, sem o título da entry, que
+  é o login, e funciona também numa entry que falhou ao carregar. As chaves sensíveis
   entram na constante `TO_REDACT: frozenset[str]`.
 
 ## Traduções
@@ -262,9 +255,13 @@ restrição deliberada — o `config_flow.py` traz o exemplo canônico.
 - Dois locales: `en.json` e `pt-BR.json`. O `tests/test_translations.py`
   parametriza sobre todos os locales e falha se os conjuntos de chaves
   aninhadas divergirem.
-- As strings de issues ficam em `issues.<issue_id>`; as de opções, em
-  `options.step.init.data`; as de fluxo, em `config.step.<step_id>`; os nomes
-  de entidades, em `entity.<platform>.<key>.name`.
+- As strings de opções ficam em `options.step.init`; as de fluxo, em
+  `config.step.<step_id>`; os nomes de entidades, em
+  `entity.<platform>.<key>.name`; os de dispositivos, em `device.<key>.name`; os
+  erros exibidos ao usuário, em `exceptions.<key>.message`. Todo campo de formulário
+  tem uma `data_description`.
+- Os nomes em `device` e o de `monthly_cost` também dão nome às séries de
+  estatísticas. O `tests/test_compatibility.py` os fixa.
 
 ## Requisitos de publicação no HACS
 
@@ -288,7 +285,7 @@ precisam ficar verdes:
   porque uma config entry representa uma conta do portal que expõe um
   dispositivo por medidor.
 - O `hacs.json`, na raiz do repositório, fixa o core mínimo do HA pela chave
-  `homeassistant`. Esse é o terceiro pin do HA (veja o `CLAUDE.md`).
+  `homeassistant`, igual à do `pyproject.toml` (veja o `CLAUDE.md`).
 - O `hacs.json` declara `"country": ["BR"]` (ISO 3166-1 alpha-2). Quem define
   um país nas opções do HACS deixa de ver repositórios marcados para outros
   países; a Metragen só atende condomínios brasileiros, então a chave evita
@@ -398,15 +395,16 @@ release e o `CHANGELOG.md`:
 - A configuração do Ruff fica no `pyproject.toml` (`[tool.ruff]`), com
   `select = ["ALL"]`.
 - A configuração do mypy fica no `pyproject.toml` (`[tool.mypy]`). Rode os dois
-  com `uv run ruff check .` e `uv run mypy custom_components/metragen`.
+  com `uv run ruff check .` e `uv run mypy`.
 - Após cada mudança, rode `uv run ruff format --check .`, `uv run ruff check .`,
-  `uv run mypy custom_components/metragen` e `uv run pytest`. Os dois gates
+  `uv run mypy` e `uv run pytest`. Os dois gates
   espelham o CI. O `scripts/lint` é um wrapper fino que só encadeia esses
   quatro comandos — rodá-lo ou rodar os comandos diretamente é equivalente; o
   wrapper existe para que o CI, a documentação e o hábito local tenham uma
   única fonte da verdade.
-- Os testes ficam em `tests/`, espelhando o layout de produção. O gate de 90 %
-  de cobertura (`pyproject.toml`, `[tool.pytest.ini_options]`) impede que
-  código sem teste entre despercebido. Quando um teste exercita um estado
-  impossível sob os novos tipos, atualize-o ou remova-o — nunca enfraqueça o
-  tipo para satisfazer o teste.
+- Os testes ficam em `tests/`, espelhando o layout de produção, e o
+  `tests/test_compatibility.py` fixa o contrato com as instalações existentes. O
+  gate de 90 % de cobertura (`pyproject.toml`, `[tool.pytest.ini_options]`) impede
+  que código sem teste entre despercebido. Quando um teste exercita um estado
+  impossível sob os novos tipos, atualize-o ou remova-o — nunca enfraqueça o tipo
+  para satisfazer o teste.
