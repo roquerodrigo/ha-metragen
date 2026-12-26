@@ -119,6 +119,7 @@ async def test_an_unexpected_grid_is_an_api_error(client, portal, text):
 @pytest.mark.parametrize(
     ("answer", "cause"),
     [
+        ({"status": 400}, "HTTP 400"),
         ({"status": 404}, "HTTP 404"),
         ({"status": 503}, "HTTP 503"),
         ({"exc": aiohttp.ServerDisconnectedError()}, "ServerDisconnectedError"),

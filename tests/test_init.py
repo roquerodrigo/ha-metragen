@@ -55,6 +55,13 @@ async def test_unload_entry_succeeds(hass, setup_integration):
     assert setup_integration.state == ConfigEntryState.NOT_LOADED
 
 
+async def test_unload_removes_the_listeners(hass, setup_integration):
+    coordinator = setup_integration.runtime_data.coordinator
+    assert coordinator._listeners
+    await hass.config_entries.async_unload(setup_integration.entry_id)
+    assert not coordinator._listeners
+
+
 async def test_unload_entry_makes_entities_unavailable(hass, setup_integration):
     await hass.config_entries.async_unload(setup_integration.entry_id)
     await hass.async_block_till_done()
