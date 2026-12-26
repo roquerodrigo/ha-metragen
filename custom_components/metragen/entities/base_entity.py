@@ -13,12 +13,17 @@ from ..models import MetragenMeterKind
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from ..models import MetragenMeter, MetragenMeterReading, MetragenPayload
+    from ..models import MetragenMeter, MetragenMeterReading
 
 _DEVICE_CLASS_BY_KIND: Mapping[MetragenMeterKind, SensorDeviceClass] = {
     MetragenMeterKind.WATER: SensorDeviceClass.WATER,
     MetragenMeterKind.GAS: SensorDeviceClass.GAS,
 }
+
+
+def meter_identifier(entry_id: str, meter_key: str) -> tuple[str, str]:
+    """Retorna o identificador do dispositivo de um medidor."""
+    return (DOMAIN, f"{entry_id}_{meter_key}")
 
 
 class MetragenEntity(CoordinatorEntity[MetragenPortalCoordinator]):
@@ -40,10 +45,7 @@ class MetragenEntity(CoordinatorEntity[MetragenPortalCoordinator]):
     @property
     def meter(self) -> MetragenMeter | None:
         """Retorna o medidor da última busca, ou None quando o portal o remove."""
-        payload: MetragenPayload | None = self.coordinator.data
-        if payload is None:
-            return None
-        return payload.get(self._meter_key)
+        return self.coordinator.data.get(self._meter_key)
 
     @property
     def latest_reading(self) -> MetragenMeterReading | None:
@@ -67,7 +69,7 @@ class MetragenEntity(CoordinatorEntity[MetragenPortalCoordinator]):
         meter = self._meter_identity
         return DeviceInfo(
             identifiers={
-                (DOMAIN, f"{self.coordinator.config_entry.entry_id}_{meter.key}"),
+                meter_identifier(self.coordinator.config_entry.entry_id, meter.key)
             },
             manufacturer="Metragen",
             translation_key=meter.device_translation_key,

@@ -41,10 +41,6 @@ def test_device_info_translates_the_meter_kind_with_its_code():
     assert info["translation_placeholders"] == {"code": "AF1234"}
 
 
-def test_meter_is_none_before_first_refresh():
-    assert _make_entity(payload=None).meter is None
-
-
 def test_meter_is_none_once_the_portal_drops_it():
     assert _make_entity(payload={}).meter is None
 
