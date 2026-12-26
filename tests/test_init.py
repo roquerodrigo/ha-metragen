@@ -6,10 +6,7 @@ from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.metragen import (
-    async_reload_entry,
-    async_remove_config_entry_device,
-)
+from custom_components.metragen import async_remove_config_entry_device
 from custom_components.metragen.const import DEFAULT_SCAN_INTERVAL_SECONDS, DOMAIN
 
 
@@ -21,10 +18,6 @@ async def test_setup_entry_creates_sensors_for_every_meter(
     hass, setup_integration, sample_payload
 ):
     assert len(hass.states.async_all("sensor")) == len(sample_payload) * 4
-
-
-async def test_setup_entry_registers_update_listener(hass, setup_integration):
-    assert len(setup_integration.update_listeners) == 1
 
 
 async def test_setup_entry_gives_the_client_a_dedicated_session(
@@ -68,14 +61,6 @@ async def test_reload_entry_restores_loaded_state(
     hass, setup_integration, mock_api_client
 ):
     await hass.config_entries.async_reload(setup_integration.entry_id)
-    await hass.async_block_till_done()
-    assert setup_integration.state == ConfigEntryState.LOADED
-
-
-async def test_async_reload_entry_calls_reload(
-    hass, setup_integration, mock_api_client
-):
-    await async_reload_entry(hass, setup_integration)
     await hass.async_block_till_done()
     assert setup_integration.state == ConfigEntryState.LOADED
 

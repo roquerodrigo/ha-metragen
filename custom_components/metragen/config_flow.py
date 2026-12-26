@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING, cast
 
-from homeassistant import config_entries
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.util import slugify
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from .models import MetragenConfigData, MetragenConfigEntry
 
 
-class MetragenFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
+class MetragenFlowHandler(ConfigFlow, domain=DOMAIN):
     """Config flow do Metragen."""
 
     VERSION = 1
@@ -30,23 +30,22 @@ class MetragenFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(
-        config_entry: MetragenConfigEntry,  # noqa: ARG004
+        config_entry: MetragenConfigEntry,  # noqa: ARG004 -- parte da assinatura que o Home Assistant chama
     ) -> MetragenOptionsFlow:
         """Retorna o handler do options flow."""
         return MetragenOptionsFlow()
 
-    # O parâmetro restrito a ``MetragenConfigData`` é intencional — a classe
-    # base do HA declara ``dict[str, Any] | None`` aqui, e trocamos a
-    # conformidade estrita com LSP por uma tipagem mais forte do nosso schema.
+    # O Home Assistant declara ``dict[str, Any] | None`` na entrada dos passos; o
+    # tipo mais estreito é o que o schema do formulário garante.
     async def async_step_user(  # type: ignore[override]
         self,
         user_input: MetragenConfigData | None = None,
-    ) -> config_entries.ConfigFlowResult:
+    ) -> ConfigFlowResult:
         """Trata o passo inicial."""
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            errors = await self._validate(user_input)
+            errors = await self._async_validate(user_input)
             if not errors:
                 await self.async_set_unique_id(slugify(user_input["username"]))
                 self._abort_if_unique_id_configured()
@@ -65,94 +64,75 @@ class MetragenFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_reauth(
         self,
-        entry_data: Mapping[str, str],  # noqa: ARG002
-    ) -> config_entries.ConfigFlowResult:
-        """Dispara a reautenticação quando a API rejeita as credenciais salvas."""
+        entry_data: Mapping[str, str],  # noqa: ARG002 -- parte da assinatura que o Home Assistant chama
+    ) -> ConfigFlowResult:
+        """Dispara o reauth quando a API rejeita as credenciais armazenadas."""
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
         self,
         user_input: MetragenConfigData | None = None,
-    ) -> config_entries.ConfigFlowResult:
-        """Pede novas credenciais ao usuário e atualiza a entry."""
-        errors: dict[str, str] = {}
-        entry = self._get_reauth_entry()
-        existing = cast("MetragenConfigData", entry.data)
-
-        if user_input is not None:
-            errors = await self._validate(user_input)
-            if not errors:
-                await self.async_set_unique_id(slugify(user_input["username"]))
-                self._abort_if_unique_id_mismatch()
-                return self.async_update_reload_and_abort(
-                    entry,
-                    data_updates=dict(user_input),
-                )
-
-        return self.async_show_form(
-            step_id="reauth_confirm",
-            data_schema=build_credentials_schema(
-                default_username=existing.get("username"),
-            ),
-            errors=errors,
+    ) -> ConfigFlowResult:
+        """Solicita novas credenciais da mesma conta."""
+        return await self._async_update_credentials(
+            "reauth_confirm", self._get_reauth_entry(), user_input
         )
 
     async def async_step_reconfigure(
         self,
         user_input: MetragenConfigData | None = None,
-    ) -> config_entries.ConfigFlowResult:
+    ) -> ConfigFlowResult:
         """Permite editar as credenciais de uma entry existente."""
-        errors: dict[str, str] = {}
-        entry = self._get_reconfigure_entry()
-        existing = cast("MetragenConfigData", entry.data)
+        return await self._async_update_credentials(
+            "reconfigure", self._get_reconfigure_entry(), user_input
+        )
 
+    async def _async_update_credentials(
+        self,
+        step_id: str,
+        entry: MetragenConfigEntry,
+        user_input: MetragenConfigData | None,
+    ) -> ConfigFlowResult:
+        """Exibe o formulário e atualiza a entry quando as credenciais funcionam."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            errors = await self._validate(user_input)
+            errors = await self._async_validate(user_input)
             if not errors:
                 await self.async_set_unique_id(slugify(user_input["username"]))
                 self._abort_if_unique_id_mismatch()
                 return self.async_update_reload_and_abort(
                     entry,
-                    data_updates=dict(user_input),
+                    data_updates=user_input,
                 )
-
+        config = cast("MetragenConfigData", entry.data)
         return self.async_show_form(
-            step_id="reconfigure",
-            data_schema=build_credentials_schema(
-                default_username=existing.get("username"),
-            ),
+            step_id=step_id,
+            data_schema=build_credentials_schema(default_username=config["username"]),
             errors=errors,
         )
 
-    async def _validate(
+    async def _async_validate(
         self,
         user_input: MetragenConfigData,
     ) -> dict[str, str]:
-        """Testa as credenciais e retorna um dict de erros (vazio no sucesso)."""
+        """Testa as credenciais e retorna os erros do formulário, vazio no sucesso."""
+        # O login é por cookies, que não podem ir para a sessão compartilhada.
+        session = async_create_clientsession(self.hass, auto_cleanup=False)
         try:
-            await self._test_credentials(
+            await MetragenApiClient(
                 username=user_input["username"],
                 password=user_input["password"],
-            )
+                session=session,
+            ).async_login()
         except MetragenApiClientAuthenticationError as exception:
-            LOGGER.warning("Failed to authenticate: %s", exception)
+            LOGGER.debug("Credentials rejected: %s", exception)
             return {"base": "auth"}
         except MetragenApiClientCommunicationError as exception:
-            LOGGER.error("Failed to connect to the API: %s", exception)
+            LOGGER.debug("Portal unreachable: %s", exception)
             return {"base": "connection"}
         except MetragenApiClientError:
             LOGGER.exception("Failed to validate credentials")
             return {"base": "unknown"}
-        return {}
-
-    async def _test_credentials(self, username: str, password: str) -> None:
-        """Valida as credenciais na API."""
-        session = async_create_clientsession(self.hass)
-        try:
-            await MetragenApiClient(
-                username=username,
-                password=password,
-                session=session,
-            ).async_login()
         finally:
-            await session.close()
+            session.detach()
+        return {}

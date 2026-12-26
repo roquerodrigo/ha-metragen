@@ -1,9 +1,11 @@
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 import pytest
 from homeassistant.util import dt as dt_util
+from pytest_homeassistant.common import MockConfigEntry
 
+from custom_components.metragen.const import DOMAIN
 from custom_components.metragen.models import (
     MetragenMeter,
     MetragenMeterKind,
@@ -16,8 +18,23 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture(autouse=True)
+def fail_on_deprecated_usage(caplog) -> Generator:
+    yield
+    assert not [
+        record.getMessage()
+        for phase in ("setup", "call")
+        for record in caplog.get_records(phase)
+        if record.name == "homeassistant.helpers.frame"
+    ]
+
+
+@pytest.fixture(autouse=True)
 def mock_recorder_before_hass(async_test_recorder) -> None:
     """Resolve o banco do recorder antes de a fixture hass iniciar."""
+
+
+CREDENTIALS = {"username": "user", "password": "pass"}
+UNIQUE_ID = "user"
 
 
 def make_reading(
@@ -100,19 +117,27 @@ def mock_api_client(sample_readings: MetragenReadings) -> Generator:
         yield instance
 
 
+def setups_since_the_last_reset(client: AsyncMock) -> int:
+    """Conta as consultas ao ano corrente: cada setup faz uma."""
+    return client.async_get_readings.await_args_list.count(call(dt_util.now().year))
+
+
 @pytest.fixture
-async def setup_integration(recorder_mock, hass, mock_api_client):
-    from pytest_homeassistant.common import MockConfigEntry
-
-    from custom_components.metragen.const import DOMAIN
-
+def config_entry(hass) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data={"username": "user", "password": "pass"},
-        title="user",
-        unique_id="user",
+        title=CREDENTIALS["username"],
+        data=CREDENTIALS,
+        unique_id=UNIQUE_ID,
     )
     entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
     return entry
+
+
+@pytest.fixture
+async def setup_integration(
+    recorder_mock, hass, config_entry, mock_api_client
+) -> MockConfigEntry:
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    return config_entry
