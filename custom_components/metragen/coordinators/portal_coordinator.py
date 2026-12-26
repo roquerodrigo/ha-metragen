@@ -11,12 +11,13 @@ from ..const import DOMAIN, FAILURE_GRACE_PERIOD, LOGGER
 from ..statistics import MetragenStatisticsImporter
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from datetime import datetime, timedelta
 
     from homeassistant.core import HomeAssistant
 
     from ..api import MetragenApiClient
-    from ..models import MetragenConfigEntry, MetragenPayload
+    from ..models import MetragenConfigEntry, MetragenPayload, MetragenReadings
 
 
 class MetragenPortalCoordinator(DataUpdateCoordinator["MetragenPayload"]):
@@ -41,51 +42,39 @@ class MetragenPortalCoordinator(DataUpdateCoordinator["MetragenPayload"]):
             config_entry=config_entry,
         )
         self._client = client
+        self._importer = MetragenStatisticsImporter(hass, client)
         self._first_failure_at: datetime | None = None
 
     async def _async_update_data(self) -> MetragenPayload:
         """Busca os dados da API, tolerando quedas mais curtas que a carência."""
         current_year = dt_util.now().year
         try:
-            payload = await self._fetch_payload(current_year)
+            listed = await self._fetch_recent_years(current_year)
         except MetragenApiClientAuthenticationError as exception:
             raise ConfigEntryAuthFailed(exception) from exception
         except MetragenApiClientError as exception:
             return self._handle_failure(exception)
 
         self._first_failure_at = None
-        await self._async_import_history(payload, current_year)
+        payload = _latest_meters(listed)
+        await self._importer.async_import(payload.values(), listed)
         return payload
 
-    async def _fetch_payload(self, current_year: int) -> MetragenPayload:
+    async def _fetch_recent_years(
+        self, current_year: int
+    ) -> dict[int, MetragenReadings]:
         """
-        Reúne os medidores do ano corrente, indexados por medidor.
+        Consulta o ano corrente e, quando falta algum tipo de medidor, o anterior.
 
-        As leituras são publicadas mensalmente, então no começo do ano um tipo
-        pode ainda não ter linhas; cada tipo sem linhas recai no ano anterior,
-        para que a leitura mais recente continue sendo informada na virada do
-        ano.
+        As leituras são publicadas mensalmente, então no começo do ano um tipo pode
+        ainda não ter linhas.
         """
-        readings = await self._client.async_get_readings(current_year)
-        water, gas = readings.water, readings.gas
-        if not water or not gas:
-            previous = await self._client.async_get_readings(current_year - 1)
-            water = water or previous.water
-            gas = gas or previous.gas
-        return {meter.key: meter for meter in (*water, *gas)}
-
-    async def _async_import_history(
-        self,
-        payload: MetragenPayload,
-        current_year: int,
-    ) -> None:
-        """Envia o histórico mensal de cada medidor às estatísticas de longo prazo."""
-        importer = MetragenStatisticsImporter(
-            hass=self.hass,
-            client=self._client,
-            current_year=current_year,
-        )
-        await importer.async_import(payload.values())
+        current = await self._client.async_get_readings(current_year)
+        listed = {current_year: current}
+        if not current.water or not current.gas:
+            previous_year = current_year - 1
+            listed[previous_year] = await self._client.async_get_readings(previous_year)
+        return listed
 
     def _handle_failure(self, exception: MetragenApiClientError) -> MetragenPayload:
         """
@@ -112,3 +101,14 @@ class MetragenPortalCoordinator(DataUpdateCoordinator["MetragenPayload"]):
             return last_known_data
 
         raise UpdateFailed(exception) from exception
+
+
+def _latest_meters(listed: Mapping[int, MetragenReadings]) -> MetragenPayload:
+    """
+    Reúne, por medidor, o ano mais recente em que cada tipo tem linhas.
+
+    Assim a leitura mais recente continua sendo informada na virada do ano.
+    """
+    water = next((year.water for year in listed.values() if year.water), ())
+    gas = next((year.gas for year in listed.values() if year.gas), ())
+    return {meter.key: meter for meter in (*water, *gas)}

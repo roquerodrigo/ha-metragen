@@ -37,19 +37,22 @@ class MetragenMeter:
         return self.readings[-1] if self.readings else None
 
     @property
-    def yearly_consumption(self) -> float:
-        """Retorna o consumo acumulado no ano da leitura mais recente."""
+    def yearly_consumption(self) -> float | None:
+        """
+        Retorna o consumo acumulado no ano da leitura mais recente.
+
+        Sem o consumo de um dos meses o total não é conhecido, e é None.
+        """
         latest = self.latest
         if latest is None:
-            return 0.0
-        return round(
-            sum(
-                reading.consumption
-                for reading in self.readings
-                if reading.year == latest.year
-            ),
-            3,
-        )
+            return None
+        total = 0.0
+        for reading in self.readings:
+            if reading.year == latest.year:
+                if reading.consumption is None:
+                    return None
+                total += reading.consumption
+        return round(total, 3)
 
     @property
     def device_translation_key(self) -> str:

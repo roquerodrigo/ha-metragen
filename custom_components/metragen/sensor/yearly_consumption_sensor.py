@@ -40,9 +40,7 @@ class MetragenYearlyConsumptionSensor(MetragenEntity, SensorEntity):
     def native_value(self) -> float | None:
         """Retorna o consumo acumulado no ano da leitura mais recente."""
         meter = self.meter
-        if meter is None or meter.latest is None:
-            return None
-        return meter.yearly_consumption
+        return None if meter is None else meter.yearly_consumption
 
     @property
     def last_reset(self) -> datetime | None:

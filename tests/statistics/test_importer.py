@@ -1,248 +1,353 @@
-import logging
+from dataclasses import replace
 from datetime import date
-from functools import partial
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant.components.recorder import get_instance
-from homeassistant.components.recorder.statistics import (
-    get_metadata,
-    statistics_during_period,
-)
+from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant.components.recorder.common import (
-    async_wait_recording_done,
-)
+from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
-from custom_components.metragen.api import (
-    MetragenApiClientCommunicationError,
-)
-from custom_components.metragen.models import (
-    MetragenMeterKind,
-    MetragenReadings,
-)
-from custom_components.metragen.statistics.importer import (
-    MAX_HISTORY_YEARS,
-    MetragenStatisticsImporter,
-)
+from custom_components.metragen.api import MetragenApiClientCommunicationError
+from custom_components.metragen.models import MetragenMeterKind, MetragenReadings
+from custom_components.metragen.statistics import MetragenStatisticsImporter
 
-from ..conftest import COLD_WATER_METER, GAS_METER, make_meter, make_reading
+from ..conftest import make_meter, make_reading
 
-EMPTY = MetragenReadings(water=(), gas=())
-CURRENT_YEAR = 2026
-CONSUMPTION_ID = "metragen:af1234_water"
-COST_ID = "metragen:af1234_water_cost"
-TRANSLATIONS = {
-    "component.metragen.device.cold_water_meter.name": "{code} Cold Water",
-    "component.metragen.device.hot_water_meter.name": "{code} Hot Water",
-    "component.metragen.device.gas_meter.name": "{code} Gas",
-    "component.metragen.entity.sensor.monthly_cost.name": "Monthly Cost",
-}
+CONSUMPTION_ID = "metragen:af5678_water"
+COST_ID = "metragen:af5678_water_cost"
+OCTOBER = make_reading(2026, 10, 100.0, 10.0, 100.10)
+NOVEMBER = make_reading(2026, 11, 111.0, 11.0, 110.20)
+DECEMBER = make_reading(2026, 12, 123.0, 12.0, 120.30)
+JANUARY = make_reading(2027, 1, 136.0, 13.0, 130.40)
+FEBRUARY = make_reading(2027, 2, 150.0, 14.0, 140.50)
 
 
-def _month_start(year: int, month: int):
-    return dt_util.start_of_local_day(date(year, month, 1))
-
-
-def _last_row(statistic_id: str, year: int, month: int, total: float) -> dict:
-    return {
-        statistic_id: [{"start": _month_start(year, month).timestamp(), "sum": total}]
-    }
+def _listing(*readings, code="AF5678", kind=MetragenMeterKind.WATER):
+    """Agrupa as leituras por ano, como o portal as lista."""
+    listing: dict[int, MetragenReadings] = {}
+    for year in {reading.year for reading in readings}:
+        meter = make_meter(kind, code, [r for r in readings if r.year == year])
+        is_water = kind is MetragenMeterKind.WATER
+        listing[year] = MetragenReadings(
+            water=(meter,) if is_water else (), gas=() if is_water else (meter,)
+        )
+    return listing
 
 
 @pytest.fixture
-def recorder():
-    with (
-        patch(
-            "custom_components.metragen.statistics.importer.get_instance"
-        ) as get_instance,
-        patch(
-            "custom_components.metragen.statistics.importer.get_last_statistics",
-            return_value={},
-        ) as last_statistics,
-        patch(
-            "custom_components.metragen.statistics.importer.async_add_external_statistics"
-        ) as add_statistics,
-        patch(
-            "custom_components.metragen.statistics.importer.async_get_cached_translations",
-            return_value=TRANSLATIONS,
-        ),
-    ):
-        get_instance.return_value.async_add_executor_job = AsyncMock(
-            side_effect=lambda func, *args: func(*args)
-        )
-        yield SimpleNamespace(last=last_statistics, add=add_statistics)
-
-
-def _client(readings_by_year: dict[int, MetragenReadings]) -> MagicMock:
+def client() -> MagicMock:
     client = MagicMock()
+    client.listing = {}
     client.async_get_readings = AsyncMock(
-        side_effect=lambda year: readings_by_year.get(year, EMPTY)
+        side_effect=lambda year: client.listing.get(
+            year, MetragenReadings(water=(), gas=())
+        )
     )
     return client
 
 
-def _importer(client: MagicMock) -> MetragenStatisticsImporter:
-    return MetragenStatisticsImporter(
-        hass=MagicMock(),
-        client=client,
-        current_year=CURRENT_YEAR,
-    )
+@pytest.fixture
+def import_readings(recorder_mock, hass, client):
+    """Importa as leituras que o portal lista, como numa nova consulta."""
+    importer = MetragenStatisticsImporter(hass, client)
+
+    async def _import(*readings, after_restart=False) -> None:
+        nonlocal importer
+        if after_restart:
+            importer = MetragenStatisticsImporter(hass, client)
+        client.async_get_readings.reset_mock()
+        client.listing = _listing(*readings)
+        current_year = max(client.listing)
+        current = client.listing[current_year]
+        await importer.async_import(current.meters, {current_year: current})
+        await async_wait_recording_done(hass)
+
+    return _import
 
 
-def _import_call(recorder, statistic_id: str):
-    for call in recorder.add.call_args_list:
-        if call.args[1]["statistic_id"] == statistic_id:
-            return call
-    pytest.fail(f"{statistic_id} was not imported")
+@pytest.fixture
+def stored_series(recorder_mock, hass):
+    """Lê de volta do recorder as linhas ``(início, estado, soma)`` de uma série."""
+
+    async def _read(statistic_id: str) -> list[tuple]:
+        series = await get_instance(hass).async_add_executor_job(
+            statistics_during_period,
+            hass,
+            dt_util.utc_from_timestamp(0),
+            None,
+            {statistic_id},
+            "hour",
+            None,
+            {"state", "sum"},
+        )
+        return [
+            (
+                dt_util.as_local(dt_util.utc_from_timestamp(row["start"])).date(),
+                row["state"],
+                row["sum"],
+            )
+            for row in series.get(statistic_id, [])
+        ]
+
+    return _read
 
 
-def _rows(recorder, statistic_id: str) -> list[dict]:
-    return _import_call(recorder, statistic_id).args[2]
+@pytest.fixture
+def adjust_sum(recorder_mock, hass):
+    """Ajusta uma soma como as ferramentas de estatísticas do Home Assistant."""
+
+    async def _adjust(statistic_id: str, month: date, amount: float, unit: str) -> None:
+        get_instance(hass).async_adjust_statistics(
+            statistic_id, dt_util.start_of_local_day(month), amount, unit
+        )
+        await async_wait_recording_done(hass)
+
+    return _adjust
 
 
-def _metadata(recorder, statistic_id: str) -> dict:
-    return _import_call(recorder, statistic_id).args[1]
+def _years_asked(client) -> list[int]:
+    return [call.args[0] for call in client.async_get_readings.await_args_list]
 
 
-async def test_first_import_walks_back_until_an_empty_year(recorder):
-    older = make_meter(
-        kind=MetragenMeterKind.WATER,
-        code="AF1234",
-        readings=(
-            make_reading(2025, 11, 60.0, 4.0, 40.0),
-            make_reading(2025, 12, 65.0, 5.0, 50.0),
-        ),
-    )
-    client = _client({2025: MetragenReadings(water=(older,), gas=())})
-    await _importer(client).async_import([COLD_WATER_METER])
-    assert [call.args[0] for call in client.async_get_readings.await_args_list] == [
-        2025,
-        2024,
+async def test_first_import_writes_every_month(import_readings, stored_series):
+    await import_readings(NOVEMBER, DECEMBER, JANUARY)
+    assert await stored_series(CONSUMPTION_ID) == [
+        (date(2026, 11, 1), 111.0, 11.0),
+        (date(2026, 12, 1), 123.0, 23.0),
+        (date(2027, 1, 1), 136.0, 36.0),
     ]
-    rows = _rows(recorder, CONSUMPTION_ID)
-    assert [row["start"] for row in rows] == [
-        _month_start(2025, 11),
-        _month_start(2025, 12),
-        _month_start(2026, 6),
-        _month_start(2026, 7),
+    assert await stored_series(COST_ID) == [
+        (date(2026, 11, 1), 110.20, 110.20),
+        (date(2026, 12, 1), 120.30, 230.50),
+        (date(2027, 1, 1), 130.40, 360.90),
     ]
-    assert [row["sum"] for row in rows] == [4.0, 9.0, 16.5, 22.6]
-    assert [row["state"] for row in rows] == [60.0, 65.0, 80.25, 86.35]
 
 
-async def test_first_import_writes_the_cost_series(recorder):
-    await _importer(_client({})).async_import([COLD_WATER_METER])
-    rows = _rows(recorder, COST_ID)
-    assert [row["state"] for row in rows] == [120.456, 96.432]
-    assert [row["sum"] for row in rows] == [120.46, 216.89]
-
-
-async def test_metadata_describes_volume_and_currency(recorder):
-    await _importer(_client({})).async_import([COLD_WATER_METER])
-    consumption = _metadata(recorder, CONSUMPTION_ID)
-    assert consumption["source"] == "metragen"
-    assert consumption["has_sum"] is True
-    assert consumption["unit_of_measurement"] == "m³"
-    assert consumption["unit_class"] == "volume"
-    assert consumption["name"] == "AF1234 Cold Water"
-    cost = _metadata(recorder, COST_ID)
-    assert cost["name"] == "AF1234 Cold Water Monthly Cost"
-    assert cost["unit_of_measurement"] == "BRL"
-    assert cost["unit_class"] is None
-
-
-async def test_gas_meter_uses_its_own_statistic_ids(recorder):
-    await _importer(_client({})).async_import([GAS_METER])
-    assert _rows(recorder, "metragen:aq1234_gas")
-    assert _rows(recorder, "metragen:aq1234_gas_cost")
-    assert _metadata(recorder, "metragen:aq1234_gas")["name"] == "AQ1234 Gas"
-
-
-async def test_first_import_stops_after_the_history_cap(recorder):
-    always_data = {
-        year: MetragenReadings(water=(COLD_WATER_METER,), gas=())
-        for year in range(CURRENT_YEAR - 30, CURRENT_YEAR)
-    }
-    client = _client(always_data)
-    await _importer(client).async_import([COLD_WATER_METER])
-    assert client.async_get_readings.await_count == MAX_HISTORY_YEARS
-
-
-async def test_first_import_merges_months_fetched_twice(recorder):
-    fallback_meter = make_meter(
-        kind=MetragenMeterKind.WATER,
-        code="AF1234",
-        readings=(make_reading(2025, 12, 65.0, 5.0),),
+async def test_first_import_walks_back_until_an_empty_year(import_readings, client):
+    await import_readings(
+        make_reading(2022, 5, 1.0, 1.0), make_reading(2025, 5, 2.0, 1.0), DECEMBER
     )
-    client = _client({2025: MetragenReadings(water=(fallback_meter,), gas=())})
-    await _importer(client).async_import([fallback_meter])
-    assert len(_rows(recorder, CONSUMPTION_ID)) == 1
+    assert _years_asked(client) == [2025, 2024]
 
 
-async def test_later_imports_append_only_newer_months(recorder):
-    recorder.last.side_effect = lambda _hass, _n, statistic_id, *_, **__: (
-        _last_row(statistic_id, 2026, 6, 100.0)
-        if statistic_id == CONSUMPTION_ID
-        else _last_row(statistic_id, 2026, 6, 900.0)
+async def test_first_import_goes_back_ten_years_at_most(import_readings, client):
+    await import_readings(
+        *(make_reading(year, 5, 1.0, 1.0) for year in range(2005, 2027))
     )
-    client = _client({})
-    await _importer(client).async_import([COLD_WATER_METER])
-    client.async_get_readings.assert_not_awaited()
-    consumption = _rows(recorder, CONSUMPTION_ID)
-    assert [row["start"] for row in consumption] == [_month_start(2026, 7)]
-    assert consumption[0]["sum"] == 106.1
-    cost = _rows(recorder, COST_ID)
-    assert cost[0]["sum"] == 996.43
+    assert _years_asked(client) == list(range(2025, 2015, -1))
 
 
-async def test_only_metadata_is_sent_when_no_month_is_newer(recorder):
-    recorder.last.side_effect = lambda _hass, _n, statistic_id, *_, **__: _last_row(
-        statistic_id, 2026, 7, 13.6
+async def test_closed_years_are_asked_once(import_readings, client):
+    unknown = replace(DECEMBER, consumption=None)
+    history = [make_reading(year, 5, 1.0, None) for year in (2024, 2025)]
+    await import_readings(*history, unknown)
+    await import_readings(*history, unknown)
+    assert _years_asked(client) == [2025]
+
+
+async def test_later_imports_ask_only_the_previous_year(import_readings, client):
+    history = [make_reading(year, 5, 1.0, 1.0) for year in (2024, 2025, 2026)]
+    await import_readings(*history)
+    await import_readings(*history, after_restart=True)
+    assert _years_asked(client) == [2025]
+
+
+async def test_a_reading_published_in_december_and_only_seen_in_january_is_kept(
+    import_readings, stored_series
+):
+    await import_readings(OCTOBER, NOVEMBER)
+    await import_readings(OCTOBER, NOVEMBER, DECEMBER, JANUARY, after_restart=True)
+    assert await stored_series(CONSUMPTION_ID) == [
+        (date(2026, 10, 1), 100.0, 10.0),
+        (date(2026, 11, 1), 111.0, 21.0),
+        (date(2026, 12, 1), 123.0, 33.0),
+        (date(2027, 1, 1), 136.0, 46.0),
+    ]
+    assert [row[2] for row in await stored_series(COST_ID)] == [
+        100.10,
+        210.30,
+        330.60,
+        461.0,
+    ]
+
+
+async def test_the_years_missed_while_home_assistant_was_off_are_recovered(
+    import_readings, stored_series
+):
+    skipped_year = make_reading(2027, 6, 200.0, 5.0)
+    latest = make_reading(2028, 1, 210.0, 6.0)
+    await import_readings(NOVEMBER)
+    await import_readings(NOVEMBER, DECEMBER, skipped_year, latest, after_restart=True)
+    assert [row[2] for row in await stored_series(CONSUMPTION_ID)] == [11, 23, 28, 34]
+
+
+async def test_a_month_published_out_of_order_enters_in_order(
+    import_readings, stored_series
+):
+    await import_readings(NOVEMBER, JANUARY)
+    await import_readings(NOVEMBER, DECEMBER, JANUARY, FEBRUARY)
+    assert [row[1:] for row in await stored_series(CONSUMPTION_ID)] == [
+        (111.0, 11.0),
+        (123.0, 23.0),
+        (136.0, 36.0),
+        (150.0, 50.0),
+    ]
+
+
+async def test_the_same_readings_change_nothing(import_readings, stored_series, caplog):
+    await import_readings(NOVEMBER, DECEMBER)
+    before = await stored_series(CONSUMPTION_ID)
+    caplog.clear()
+    await import_readings(NOVEMBER, DECEMBER)
+    assert await stored_series(CONSUMPTION_ID) == before
+    assert "months of statistics" not in caplog.text
+
+
+@pytest.mark.parametrize("after_restart", [False, True])
+async def test_a_revised_month_corrects_the_months_after_it(
+    import_readings, stored_series, after_restart
+):
+    await import_readings(NOVEMBER, DECEMBER, JANUARY)
+    revised = make_reading(2026, 12, 121.0, 10.0, 100.0)
+    await import_readings(NOVEMBER, revised, JANUARY, after_restart=after_restart)
+    assert [row[1:] for row in await stored_series(CONSUMPTION_ID)] == [
+        (111.0, 11.0),
+        (121.0, 21.0),
+        (136.0, 34.0),
+    ]
+    assert [row[1:] for row in await stored_series(COST_ID)] == [
+        (110.20, 110.20),
+        (100.0, 210.20),
+        (130.40, 340.60),
+    ]
+
+
+async def test_a_revised_consumption_with_the_same_reading_is_corrected(
+    import_readings, stored_series
+):
+    await import_readings(NOVEMBER, DECEMBER, JANUARY)
+    await import_readings(NOVEMBER, replace(DECEMBER, consumption=10.0), JANUARY)
+    assert [row[1:] for row in await stored_series(CONSUMPTION_ID)] == [
+        (111.0, 11.0),
+        (123.0, 21.0),
+        (136.0, 34.0),
+    ]
+
+
+async def test_a_sum_adjusted_by_hand_survives_the_next_imports(
+    import_readings, stored_series, adjust_sum
+):
+    await import_readings(NOVEMBER, DECEMBER, JANUARY)
+    await adjust_sum(CONSUMPTION_ID, date(2026, 12, 1), -2, "m³")
+    await adjust_sum(COST_ID, date(2026, 12, 1), -50, "BRL")
+    consumption = await stored_series(CONSUMPTION_ID)
+    cost = await stored_series(COST_ID)
+    assert [row[2] for row in consumption] == [11.0, 21.0, 34.0]
+    assert [row[2] for row in cost] == pytest.approx([110.20, 180.50, 310.90])
+
+    await import_readings(NOVEMBER, DECEMBER, JANUARY, after_restart=True)
+    assert await stored_series(CONSUMPTION_ID) == consumption
+    assert [row[2] for row in await stored_series(COST_ID)] == pytest.approx(
+        [row[2] for row in cost]
     )
-    await _importer(_client({})).async_import([COLD_WATER_METER])
-    assert _rows(recorder, CONSUMPTION_ID) == []
-    assert _rows(recorder, COST_ID) == []
-    assert _metadata(recorder, CONSUMPTION_ID)["name"] == "AF1234 Cold Water"
 
-
-async def test_missing_cost_row_restarts_the_cost_sum(recorder):
-    recorder.last.side_effect = lambda _hass, _n, statistic_id, *_, **__: (
-        _last_row(statistic_id, 2026, 6, 7.5) if statistic_id == CONSUMPTION_ID else {}
+    revised = make_reading(2026, 11, 110.0, 10.0, 100.20)
+    await import_readings(revised, DECEMBER, JANUARY, FEBRUARY)
+    assert [row[2] for row in await stored_series(CONSUMPTION_ID)] == [10, 20, 33, 47]
+    assert [row[2] for row in await stored_series(COST_ID)] == pytest.approx(
+        [100.20, 170.50, 300.90, 441.40]
     )
-    await _importer(_client({})).async_import([COLD_WATER_METER])
-    assert _rows(recorder, COST_ID)[0]["sum"] == 96.43
 
 
-async def test_portal_error_postpones_the_import(recorder, caplog):
-    client = MagicMock()
-    client.async_get_readings = AsyncMock(
-        side_effect=MetragenApiClientCommunicationError("down")
+async def test_a_month_without_a_value_is_skipped_until_it_arrives(
+    import_readings, stored_series
+):
+    unknown = replace(DECEMBER, consumption=None, cost=None, current_reading=None)
+    await import_readings(NOVEMBER, unknown, JANUARY)
+    assert await stored_series(CONSUMPTION_ID) == [
+        (date(2026, 11, 1), 111.0, 11.0),
+        (date(2027, 1, 1), 136.0, 24.0),
+    ]
+    assert [row[0].month for row in await stored_series(COST_ID)] == [11, 1]
+
+    await import_readings(NOVEMBER, DECEMBER, JANUARY)
+    assert [row[2] for row in await stored_series(CONSUMPTION_ID)] == [11, 23, 36]
+
+
+async def test_a_value_the_portal_stopped_informing_is_kept(
+    import_readings, stored_series
+):
+    await import_readings(NOVEMBER, DECEMBER, JANUARY)
+    before = await stored_series(CONSUMPTION_ID), await stored_series(COST_ID)
+    unknown = replace(DECEMBER, consumption=None, cost=None, current_reading=None)
+    await import_readings(NOVEMBER, unknown, JANUARY)
+    assert (
+        await stored_series(CONSUMPTION_ID),
+        await stored_series(COST_ID),
+    ) == before
+
+
+async def test_a_zero_left_by_a_missing_value_is_corrected(
+    import_readings, stored_series
+):
+    zeros = make_reading(2026, 12, 0.0, 0.0, 0.0)
+    await import_readings(NOVEMBER, zeros)
+    await import_readings(NOVEMBER, DECEMBER, after_restart=True)
+    assert [row[1:] for row in await stored_series(CONSUMPTION_ID)] == [
+        (111.0, 11.0),
+        (123.0, 23.0),
+    ]
+    assert [row[2] for row in await stored_series(COST_ID)] == [110.20, 230.50]
+
+
+async def test_a_month_without_a_reading_has_a_sum_and_no_state(
+    import_readings, stored_series
+):
+    await import_readings(replace(NOVEMBER, current_reading=None), DECEMBER)
+    assert [row[1:] for row in await stored_series(CONSUMPTION_ID)] == [
+        (None, 11.0),
+        (123.0, 23.0),
+    ]
+
+
+@pytest.mark.parametrize("new_time_zone", ["America/Manaus", "Europe/Madrid"])
+async def test_a_new_time_zone_does_not_duplicate_the_months(
+    hass, import_readings, stored_series, new_time_zone
+):
+    await hass.config.async_set_time_zone("America/Sao_Paulo")
+    await import_readings(NOVEMBER, DECEMBER)
+    await hass.config.async_set_time_zone(new_time_zone)
+    before = await stored_series(CONSUMPTION_ID)
+    await import_readings(NOVEMBER, DECEMBER, JANUARY)
+    assert await stored_series(CONSUMPTION_ID) == [
+        *before,
+        (date(2027, 1, 1), 136.0, 36.0),
+    ]
+
+
+async def test_a_portal_failure_postpones_the_import(
+    hass, client, import_readings, stored_series
+):
+    client.async_get_readings.side_effect = MetragenApiClientCommunicationError("down")
+    await import_readings(DECEMBER)
+    assert await stored_series(CONSUMPTION_ID) == []
+    client.async_get_readings.side_effect = lambda year: client.listing.get(
+        year, MetragenReadings(water=(), gas=())
     )
-    with caplog.at_level(logging.WARNING):
-        await _importer(client).async_import([COLD_WATER_METER, GAS_METER])
-    recorder.add.assert_not_called()
-    assert "retrying on the next refresh" in caplog.text
+    await import_readings(DECEMBER)
+    assert [row[2] for row in await stored_series(CONSUMPTION_ID)] == [12.0]
 
 
-async def test_history_lands_in_long_term_statistics(hass, setup_integration):
+async def test_each_kind_of_the_same_code_has_its_own_series(
+    recorder_mock, hass, client, stored_series
+):
+    listing = MetragenReadings(
+        water=(make_meter(MetragenMeterKind.WATER, "AQ5678", [NOVEMBER]),),
+        gas=(make_meter(MetragenMeterKind.GAS, "AQ5678", [DECEMBER]),),
+    )
+    importer = MetragenStatisticsImporter(hass, client)
+    await importer.async_import(listing.meters, {2026: listing})
     await async_wait_recording_done(hass)
-    statistic_id = "metragen:af1234_water"
-    stats = await get_instance(hass).async_add_executor_job(
-        statistics_during_period,
-        hass,
-        dt_util.utc_from_timestamp(0),
-        None,
-        {statistic_id},
-        "month",
-        None,
-        {"sum", "state"},
-    )
-    rows = stats[statistic_id]
-    assert [round(row["sum"], 3) for row in rows] == [7.5, 13.6]
-    assert [row["state"] for row in rows] == [80.25, 86.35]
-    metadata = await get_instance(hass).async_add_executor_job(
-        partial(get_metadata, hass, statistic_ids={statistic_id})
-    )
-    assert metadata[statistic_id][1]["name"] == "AF1234 Cold Water"
+    assert [row[2] for row in await stored_series("metragen:aq5678_water")] == [11.0]
+    assert [row[2] for row in await stored_series("metragen:aq5678_gas")] == [12.0]

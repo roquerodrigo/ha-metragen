@@ -41,8 +41,28 @@ def test_yearly_consumption_sums_only_the_year_of_the_latest_reading():
     assert meter.yearly_consumption == 3.75
 
 
-def test_yearly_consumption_is_zero_without_readings():
-    assert _meter().yearly_consumption == 0.0
+def test_yearly_consumption_is_unknown_without_readings():
+    assert _meter().yearly_consumption is None
+
+
+def test_yearly_consumption_is_unknown_without_the_value_of_a_month():
+    meter = _meter(
+        readings=[
+            make_reading(2026, 1, 11.5, None),
+            make_reading(2026, 2, 13.75, 2.25),
+        ]
+    )
+    assert meter.yearly_consumption is None
+
+
+def test_yearly_consumption_ignores_what_is_missing_in_another_year():
+    meter = _meter(
+        readings=[
+            make_reading(2025, 12, 11.5, None),
+            make_reading(2026, 1, 13.75, 2.25),
+        ]
+    )
+    assert meter.yearly_consumption == 2.25
 
 
 @pytest.mark.parametrize(
