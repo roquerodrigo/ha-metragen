@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from custom_components.metragen.diagnostics import (
     async_get_config_entry_diagnostics,
 )

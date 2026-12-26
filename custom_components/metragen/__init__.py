@@ -1,26 +1,28 @@
 """Integração Metragen para o Home Assistant."""
 
-from __future__ import annotations
-
 from datetime import timedelta
 from typing import TYPE_CHECKING, cast
 
 from homeassistant.const import CONF_SCAN_INTERVAL, Platform
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
-from homeassistant.loader import async_get_loaded_integration
 
 from .api import MetragenApiClient
 from .const import DEFAULT_SCAN_INTERVAL_SECONDS, DOMAIN
-from .coordinator import MetragenDataUpdateCoordinator
-from .data import MetragenData
+from .coordinators import MetragenPortalCoordinator
+from .models import MetragenData
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers.device_registry import DeviceEntry
 
-    from .data import MetragenConfigData, MetragenConfigEntry, MetragenPayload
+    from .models import (
+        MetragenConfigData,
+        MetragenConfigEntry,
+        MetragenOptionsData,
+        MetragenPayload,
+    )
 
-PLATFORMS: list[Platform] = [Platform.SENSOR]
+PLATFORMS: tuple[Platform, ...] = (Platform.SENSOR,)
 
 
 async def async_setup_entry(
@@ -29,29 +31,24 @@ async def async_setup_entry(
 ) -> bool:
     """Configura o Metragen a partir de uma config entry."""
     config = cast("MetragenConfigData", entry.data)
-    scan_interval_seconds: int = int(
-        entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_SECONDS),
-    )
-    coordinator = MetragenDataUpdateCoordinator(
+    options = cast("MetragenOptionsData", entry.options)
+    coordinator = MetragenPortalCoordinator(
         hass=hass,
-        scan_interval=timedelta(seconds=scan_interval_seconds),
         config_entry=entry,
-    )
-    # O portal autentica por cookies de sessão, então a entry precisa de uma
-    # sessão com cookie jar próprio em vez da compartilhada; o Home Assistant a
-    # desvincula quando a entry é descarregada.
-    entry.runtime_data = MetragenData(
         client=MetragenApiClient(
             username=config["username"],
             password=config["password"],
+            # O portal autentica por cookies, que não podem ir para a sessão
+            # compartilhada.
             session=async_create_clientsession(hass),
         ),
-        integration=async_get_loaded_integration(hass, entry.domain),
-        coordinator=coordinator,
+        scan_interval=timedelta(
+            seconds=options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_SECONDS)
+        ),
     )
-
     await coordinator.async_config_entry_first_refresh()
 
+    entry.runtime_data = MetragenData(coordinator=coordinator)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
 
@@ -62,7 +59,7 @@ async def async_unload_entry(
     hass: HomeAssistant,
     entry: MetragenConfigEntry,
 ) -> bool:
-    """Trata a remoção de uma entry."""
+    """Descarrega uma config entry."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 

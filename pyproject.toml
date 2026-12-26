@@ -73,6 +73,7 @@ ignore = [
     "COM812",  # incompatível com o formatter
     "ISC001",  # incompatível com o formatter
     "CPY001",  # este projeto não usa cabeçalhos de copyright
+    "TID252",  # imports relativos são a convenção dentro da integração
 ]
 
 [tool.ruff.lint.flake8-pytest-style]
@@ -85,12 +86,6 @@ keep-runtime-typing = true
 max-complexity = 25
 
 [tool.ruff.lint.per-file-ignores]
-# A dataclass de runtime e o pacote de sensores moram em subpacotes, mas
-# referenciam o ApiClient, o coordinator e a entidade base do pacote pai; o
-# import relativo ao pai é a única forma que resolve tanto no mypy quanto no
-# runtime do HA.
-"**/data/runtime.py" = ["TID252"]
-"**/sensor/*.py" = ["TID252"]
 "tests/**" = [
     "S101",     # assert é normal no pytest
     "S105",     # hardcoded-password-string é aceitável em credenciais falsas de teste

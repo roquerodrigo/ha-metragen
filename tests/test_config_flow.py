@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -7,12 +5,12 @@ from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.metragen.const import DOMAIN
-from custom_components.metragen.exceptions import (
+from custom_components.metragen.api import (
     MetragenApiClientAuthenticationError,
     MetragenApiClientCommunicationError,
     MetragenApiClientError,
 )
+from custom_components.metragen.const import DOMAIN
 
 USER_INPUT = {"username": "user", "password": "pass"}
 NEW_INPUT = {"username": "user", "password": "newpass"}

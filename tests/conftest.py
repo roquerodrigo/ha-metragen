@@ -1,12 +1,10 @@
-from __future__ import annotations
-
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.util import dt as dt_util
 
-from custom_components.metragen.data import (
+from custom_components.metragen.models import (
     MetragenMeter,
     MetragenMeterKind,
     MetragenMeterReading,
@@ -39,7 +37,15 @@ def make_reading(
     )
 
 
-COLD_WATER_METER = MetragenMeter(
+def make_meter(
+    kind: MetragenMeterKind, code: str, readings: tuple[MetragenMeterReading, ...]
+) -> MetragenMeter:
+    return MetragenMeter(
+        kind=kind, code=code, slug=code.lower(), readings=tuple(readings)
+    )
+
+
+COLD_WATER_METER = make_meter(
     kind=MetragenMeterKind.WATER,
     code="AF1234",
     readings=(
@@ -47,7 +53,7 @@ COLD_WATER_METER = MetragenMeter(
         make_reading(2026, 7, 86.35, 6.1, 96.432),
     ),
 )
-HOT_WATER_METER = MetragenMeter(
+HOT_WATER_METER = make_meter(
     kind=MetragenMeterKind.WATER,
     code="AQ1234",
     readings=(
@@ -55,7 +61,7 @@ HOT_WATER_METER = MetragenMeter(
         make_reading(2026, 7, 39.15, 5.5),
     ),
 )
-GAS_METER = MetragenMeter(
+GAS_METER = make_meter(
     kind=MetragenMeterKind.GAS,
     code="AQ1234",
     readings=(

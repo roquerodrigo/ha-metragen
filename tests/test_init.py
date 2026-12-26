@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
@@ -80,12 +78,6 @@ async def test_async_reload_entry_calls_reload(
     await async_reload_entry(hass, setup_integration)
     await hass.async_block_till_done()
     assert setup_integration.state == ConfigEntryState.LOADED
-
-
-async def test_runtime_data_populated(hass, setup_integration):
-    assert setup_integration.runtime_data.client is not None
-    assert setup_integration.runtime_data.coordinator is not None
-    assert setup_integration.runtime_data.integration is not None
 
 
 async def test_scan_interval_defaults_to_const(hass, setup_integration):

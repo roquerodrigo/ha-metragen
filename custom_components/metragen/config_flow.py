@@ -1,49 +1,25 @@
 """Config flow do metragen."""
 
-from __future__ import annotations
-
 from typing import TYPE_CHECKING, cast
 
-import probatio
 from homeassistant import config_entries
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import callback
-from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.util import slugify
 
-from .api import MetragenApiClient
-from .const import DOMAIN, LOGGER
-from .exceptions import (
+from .api import (
+    MetragenApiClient,
     MetragenApiClientAuthenticationError,
     MetragenApiClientCommunicationError,
     MetragenApiClientError,
 )
-from .options_flow import MetragenOptionsFlow
+from .const import DOMAIN, LOGGER
+from .flows import MetragenOptionsFlow, build_credentials_schema
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from .data import MetragenConfigData, MetragenConfigEntry
-
-
-def _credentials_schema(default_username: str | None = None) -> probatio.Schema:
-    """Monta o schema de usuário e senha, opcionalmente já preenchido."""
-    return probatio.Schema(
-        {
-            probatio.Required(
-                CONF_USERNAME,
-                default=default_username
-                if default_username is not None
-                else probatio.UNDEFINED,
-            ): selector.TextSelector(
-                selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT),
-            ),
-            probatio.Required(CONF_PASSWORD): selector.TextSelector(
-                selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD),
-            ),
-        },
-    )
+    from .models import MetragenConfigData, MetragenConfigEntry
 
 
 class MetragenFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
@@ -81,7 +57,7 @@ class MetragenFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=_credentials_schema(
+            data_schema=build_credentials_schema(
                 default_username=user_input["username"] if user_input else None,
             ),
             errors=errors,
@@ -115,7 +91,7 @@ class MetragenFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=_credentials_schema(
+            data_schema=build_credentials_schema(
                 default_username=existing.get("username"),
             ),
             errors=errors,
@@ -142,7 +118,7 @@ class MetragenFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=_credentials_schema(
+            data_schema=build_credentials_schema(
                 default_username=existing.get("username"),
             ),
             errors=errors,

@@ -1,0 +1,9 @@
+"""Erro de comunicação levantado pelo cliente da API."""
+
+from .api_client_error import MetragenApiClientError
+
+
+class MetragenApiClientCommunicationError(
+    MetragenApiClientError,
+):
+    """Exceção que indica um erro de comunicação."""
