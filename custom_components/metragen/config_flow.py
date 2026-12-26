@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
 
-import voluptuous as vol
+import probatio
 from homeassistant import config_entries
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import callback
@@ -27,19 +27,19 @@ if TYPE_CHECKING:
     from .data import MetragenConfigData, MetragenConfigEntry
 
 
-def _credentials_schema(default_username: str | None = None) -> vol.Schema:
+def _credentials_schema(default_username: str | None = None) -> probatio.Schema:
     """Monta o schema de usuário e senha, opcionalmente já preenchido."""
-    return vol.Schema(
+    return probatio.Schema(
         {
-            vol.Required(
+            probatio.Required(
                 CONF_USERNAME,
                 default=default_username
                 if default_username is not None
-                else vol.UNDEFINED,
+                else probatio.UNDEFINED,
             ): selector.TextSelector(
                 selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT),
             ),
-            vol.Required(CONF_PASSWORD): selector.TextSelector(
+            probatio.Required(CONF_PASSWORD): selector.TextSelector(
                 selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD),
             ),
         },

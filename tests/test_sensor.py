@@ -79,7 +79,9 @@ async def test_devices_are_named_after_what_they_measure(hass, setup_integration
     registry = dr.async_get(hass)
     entry_id = setup_integration.entry_id
     names = {
-        key: registry.async_get_device(identifiers={(DOMAIN, f"{entry_id}_{key}")})
+        key: registry.async_get_device_by_identifier(
+            (DOMAIN, f"{entry_id}_{key}"), entry_id
+        )
         for key in ("water_af1234", "water_aq1234", "gas_aq1234")
     }
     assert names["water_af1234"].name == "AF1234 Cold Water"

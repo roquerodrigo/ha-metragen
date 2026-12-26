@@ -16,8 +16,6 @@ from custom_components.metragen.data import (
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-pytest_plugins = "pytest_homeassistant_custom_component"
-
 
 @pytest.fixture(autouse=True)
 def mock_recorder_before_hass(async_test_recorder) -> None:
@@ -97,10 +95,8 @@ def mock_api_client(sample_readings: MetragenReadings) -> Generator:
 
 
 @pytest.fixture
-async def setup_integration(
-    recorder_mock, hass, mock_api_client, enable_custom_integrations
-):
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+async def setup_integration(recorder_mock, hass, mock_api_client):
+    from pytest_homeassistant.common import MockConfigEntry
 
     from custom_components.metragen.const import DOMAIN
 
