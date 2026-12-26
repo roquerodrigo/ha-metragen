@@ -7,6 +7,10 @@
                 "data": {
                     "username": "Code or e-mail",
                     "password": "Password"
+                },
+                "data_description": {
+                    "username": "The code or e-mail you registered on the resident portal.",
+                    "password": "The password of the resident portal."
                 }
             },
             "reauth_confirm": {
@@ -15,6 +19,10 @@
                 "data": {
                     "username": "Code or e-mail",
                     "password": "Password"
+                },
+                "data_description": {
+                    "username": "The code or e-mail you registered on the resident portal.",
+                    "password": "The password of the resident portal."
                 }
             },
             "reconfigure": {
@@ -23,6 +31,10 @@
                 "data": {
                     "username": "Code or e-mail",
                     "password": "Password"
+                },
+                "data_description": {
+                    "username": "The code or e-mail you registered on the resident portal.",
+                    "password": "The password of the resident portal."
                 }
             }
         },
@@ -45,6 +57,9 @@
                 "description": "Tune how often the portal is polled for new readings.",
                 "data": {
                     "scan_interval": "Polling interval (seconds)"
+                },
+                "data_description": {
+                    "scan_interval": "How often the portal is polled, in seconds. The minimum is 300."
                 }
             }
         }

@@ -7,14 +7,22 @@
                 "data": {
                     "username": "Código ou e-mail",
                     "password": "Senha"
+                },
+                "data_description": {
+                    "username": "O código ou o e-mail que você cadastrou no Portal do Morador.",
+                    "password": "A senha do Portal do Morador."
                 }
             },
             "reauth_confirm": {
-                "title": "Re-autenticar Metragen",
+                "title": "Reautenticar Metragen",
                 "description": "O portal não aceita mais suas credenciais. Informe as credenciais atualizadas.",
                 "data": {
                     "username": "Código ou e-mail",
                     "password": "Senha"
+                },
+                "data_description": {
+                    "username": "O código ou o e-mail que você cadastrou no Portal do Morador.",
+                    "password": "A senha do Portal do Morador."
                 }
             },
             "reconfigure": {
@@ -23,6 +31,10 @@
                 "data": {
                     "username": "Código ou e-mail",
                     "password": "Senha"
+                },
+                "data_description": {
+                    "username": "O código ou o e-mail que você cadastrou no Portal do Morador.",
+                    "password": "A senha do Portal do Morador."
                 }
             }
         },
@@ -33,7 +45,7 @@
         },
         "abort": {
             "already_configured": "Esta conta já está configurada.",
-            "reauth_successful": "Re-autenticação concluída com sucesso.",
+            "reauth_successful": "Reautenticação concluída com sucesso.",
             "reconfigure_successful": "Reconfiguração concluída com sucesso.",
             "unique_id_mismatch": "A conta não corresponde à usada na configuração desta entrada."
         }
@@ -45,6 +57,9 @@
                 "description": "Ajuste a frequência com que o portal é consultado por novas leituras.",
                 "data": {
                     "scan_interval": "Intervalo de consulta (segundos)"
+                },
+                "data_description": {
+                    "scan_interval": "De quanto em quanto tempo o portal é consultado, em segundos. O mínimo é 300."
                 }
             }
         }
@@ -69,13 +84,13 @@
                 "name": "Leitura"
             },
             "monthly_consumption": {
-                "name": "Consumo Mensal"
+                "name": "Consumo mensal"
             },
             "monthly_cost": {
                 "name": "Custo Mensal"
             },
             "yearly_consumption": {
-                "name": "Consumo Anual"
+                "name": "Consumo anual"
             }
         }
     },
