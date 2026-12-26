@@ -9,8 +9,7 @@ if TYPE_CHECKING:
 class MetragenDiagnosticsEntry(TypedDict):
     """Seção da entry no dump de diagnóstico."""
 
-    title: str
     version: int
     domain: str
     data: Mapping[str, str]
-    options: Mapping[str, str | int]
+    options: Mapping[str, str | float]
