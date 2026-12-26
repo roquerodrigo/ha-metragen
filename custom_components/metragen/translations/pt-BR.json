@@ -84,13 +84,13 @@
                 "name": "Leitura"
             },
             "monthly_consumption": {
-                "name": "Consumo mensal"
+                "name": "Consumo Mensal"
             },
             "monthly_cost": {
                 "name": "Custo Mensal"
             },
             "yearly_consumption": {
-                "name": "Consumo anual"
+                "name": "Consumo Anual"
             }
         }
     },

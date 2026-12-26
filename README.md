@@ -96,12 +96,12 @@ com a cobrança do aquecimento.
 | Entidade       | Tipo   | Unidade | Mostra                                                 |
 |----------------|--------|---------|--------------------------------------------------------|
 | Leitura        | Sensor | m³      | O valor do contador na última leitura publicada        |
-| Consumo mensal | Sensor | m³      | O volume cobrado no mês da última leitura              |
+| Consumo Mensal | Sensor | m³      | O volume cobrado no mês da última leitura              |
 | Custo Mensal   | Sensor | BRL     | O valor cobrado por esse medidor no mês da última leitura |
-| Consumo anual  | Sensor | m³      | O volume somado desde a primeira leitura do ano        |
+| Consumo Anual  | Sensor | m³      | O volume somado desde a primeira leitura do ano        |
 
 Um número que o portal não informa aparece como desconhecido até ele ser
-publicado. O mesmo vale para o Consumo anual quando falta o consumo de um dos
+publicado. O mesmo vale para o Consumo Anual quando falta o consumo de um dos
 meses.
 
 Todos os sensores trazem os atributos `meter_code`, `year` e `month`, que
