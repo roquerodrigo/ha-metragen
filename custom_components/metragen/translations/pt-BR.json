@@ -86,18 +86,5 @@
         "update_failed": {
             "message": "Falha ao consultar o portal da Metragen: {error}"
         }
-    },
-    "issues": {
-        "deprecated_api": {
-            "title": "Endpoint da API depreciado em uso",
-            "fix_flow": {
-                "step": {
-                    "confirm": {
-                        "title": "Migrar para a API suportada",
-                        "description": "O endpoint usado por esta integração foi depreciado. Clique em enviar para confirmar; atualize a configuração da integração para usar o novo endpoint."
-                    }
-                }
-            }
-        }
     }
 }
