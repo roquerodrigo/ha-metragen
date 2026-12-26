@@ -1,10 +1,17 @@
 {
   "domain": "metragen",
   "name": "Metragen",
+  "categories": [
+    "water.meters_leak_detection",
+    "energy.meters_monitoring"
+  ],
   "codeowners": [
     "@roquerodrigo"
   ],
   "config_flow": true,
+  "connectivity": [
+    "cloud"
+  ],
   "dependencies": [
     "recorder"
   ],
