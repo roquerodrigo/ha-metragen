@@ -51,7 +51,10 @@ class MetragenPortalCoordinator(DataUpdateCoordinator["MetragenPayload"]):
         try:
             listed = await self._fetch_recent_years(current_year)
         except MetragenApiClientAuthenticationError as exception:
-            raise ConfigEntryAuthFailed(exception) from exception
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="invalid_auth",
+            ) from exception
         except MetragenApiClientError as exception:
             return self._handle_failure(exception)
 
@@ -95,12 +98,14 @@ class MetragenPortalCoordinator(DataUpdateCoordinator["MetragenPayload"]):
             last_known_data is not None
             and now - self._first_failure_at < FAILURE_GRACE_PERIOD
         ):
-            LOGGER.warning(
-                "Failed to fetch data; serving the last known values: %s", exception
-            )
+            LOGGER.debug("Serving the last known portal data: %s", exception)
             return last_known_data
 
-        raise UpdateFailed(exception) from exception
+        raise UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="update_failed",
+            translation_placeholders={"error": str(exception)},
+        ) from exception
 
 
 def _latest_meters(listed: Mapping[int, MetragenReadings]) -> MetragenPayload:

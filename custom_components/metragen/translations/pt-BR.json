@@ -79,6 +79,14 @@
             }
         }
     },
+    "exceptions": {
+        "invalid_auth": {
+            "message": "A Metragen recusou o código/e-mail ou a senha."
+        },
+        "update_failed": {
+            "message": "Falha ao consultar o portal da Metragen: {error}"
+        }
+    },
     "issues": {
         "deprecated_api": {
             "title": "Endpoint da API depreciado em uso",

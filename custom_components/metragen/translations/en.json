@@ -79,6 +79,14 @@
             }
         }
     },
+    "exceptions": {
+        "invalid_auth": {
+            "message": "Metragen rejected the code/e-mail or the password."
+        },
+        "update_failed": {
+            "message": "Failed to query the Metragen portal: {error}"
+        }
+    },
     "issues": {
         "deprecated_api": {
             "title": "Deprecated API endpoint in use",

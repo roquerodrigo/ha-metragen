@@ -1,3 +1,4 @@
+import logging
 from dataclasses import replace
 from datetime import date
 from unittest.mock import AsyncMock, MagicMock
@@ -337,6 +338,20 @@ async def test_a_portal_failure_postpones_the_import(
     )
     await import_readings(DECEMBER)
     assert [row[2] for row in await stored_series(CONSUMPTION_ID)] == [12.0]
+
+
+async def test_the_log_never_names_the_meter(client, import_readings, caplog):
+    caplog.set_level(logging.DEBUG)
+    await import_readings(NOVEMBER, DECEMBER)
+    client.async_get_readings.side_effect = MetragenApiClientCommunicationError("down")
+    await import_readings(DECEMBER, after_restart=True)
+    messages = [
+        record.getMessage().lower()
+        for record in caplog.records
+        if record.name == "custom_components.metragen"
+    ]
+    assert len(messages) == 3
+    assert not [message for message in messages if "af5678" in message]
 
 
 async def test_each_kind_of_the_same_code_has_its_own_series(

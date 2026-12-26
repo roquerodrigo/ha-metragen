@@ -1,3 +1,4 @@
+import logging
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
@@ -110,15 +111,29 @@ async def test_update_data_skips_the_history_import_on_failure(
 async def test_update_data_raises_update_failed_on_api_error(hass):
     coord, client = _make_coordinator(hass)
     client.async_get_readings.side_effect = MetragenApiClientError("down")
-    with pytest.raises(UpdateFailed):
+    with pytest.raises(UpdateFailed) as error:
         await coord._async_update_data()
+    assert error.value.translation_domain == DOMAIN
+    assert error.value.translation_key == "update_failed"
+    assert error.value.translation_placeholders == {"error": "down"}
 
 
 async def test_update_data_raises_auth_failed_on_auth_error(hass):
     coord, client = _make_coordinator(hass)
     client.async_get_readings.side_effect = MetragenApiClientAuthenticationError("no")
-    with pytest.raises(ConfigEntryAuthFailed):
+    with pytest.raises(ConfigEntryAuthFailed) as error:
         await coord._async_update_data()
+    assert error.value.translation_domain == DOMAIN
+    assert error.value.translation_key == "invalid_auth"
+
+
+def test_an_outage_shorter_than_a_day_is_absorbed():
+    assert timedelta(days=1) == FAILURE_GRACE_PERIOD
+
+
+def test_the_coordinator_belongs_to_its_entry(hass):
+    coord, _ = _make_coordinator(hass)
+    assert coord.config_entry.domain == DOMAIN
 
 
 async def test_update_data_serves_last_known_data_within_grace_period(
@@ -164,3 +179,37 @@ async def test_auth_error_is_not_absorbed_by_the_grace_period(hass, sample_paylo
     client.async_get_readings.side_effect = MetragenApiClientAuthenticationError("no")
     with pytest.raises(ConfigEntryAuthFailed):
         await coord._async_update_data()
+
+
+async def _states(hass) -> set[str]:
+    await hass.async_block_till_done()
+    return {state.state for state in hass.states.async_all("sensor")}
+
+
+async def test_the_poll_after_a_failure_recovers_without_a_reload(
+    hass, setup_integration, mock_api_client
+):
+    coord = setup_integration.runtime_data.coordinator
+    answer = mock_api_client.async_get_readings.side_effect
+    before = await _states(hass)
+    coord._first_failure_at = dt_util.utcnow() - FAILURE_GRACE_PERIOD
+    mock_api_client.async_get_readings.side_effect = MetragenApiClientError("down")
+    await coord.async_refresh()
+    assert await _states(hass) == {"unavailable"}
+    mock_api_client.async_get_readings.side_effect = answer
+    await coord.async_refresh()
+    assert await _states(hass) == before
+
+
+async def test_failures_never_log_what_diagnostics_redact(
+    hass, setup_integration, mock_api_client, sample_payload, caplog
+):
+    caplog.clear()
+    mock_api_client.async_get_readings.side_effect = MetragenApiClientError("down")
+    await setup_integration.runtime_data.coordinator.async_refresh()
+    await hass.async_block_till_done()
+    records = [record for record in caplog.records if record.name.endswith("metragen")]
+    assert records
+    log = "".join(record.getMessage() for record in records)
+    assert not [meter.code for meter in sample_payload.values() if meter.code in log]
+    assert max(record.levelno for record in records) == logging.DEBUG
