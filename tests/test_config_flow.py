@@ -1,3 +1,4 @@
+import logging
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, patch
 
@@ -7,13 +8,16 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from custom_components.metragen.api import (
+    MetragenApiClient,
     MetragenApiClientAuthenticationError,
     MetragenApiClientCommunicationError,
     MetragenApiClientError,
+    MetragenApiClientSessionExpiredError,
 )
 from custom_components.metragen.const import DOMAIN
 
 from .conftest import CREDENTIALS, UNIQUE_ID, setups_since_the_last_reset
+from .fake_portal import LOGIN, LOGIN_PAGE, WATER_GRID, FakePortal
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -25,6 +29,7 @@ ERRORS = pytest.mark.parametrize(
     [
         (MetragenApiClientAuthenticationError("rejected"), "auth"),
         (MetragenApiClientCommunicationError("offline"), "connection"),
+        (MetragenApiClientSessionExpiredError("empty"), "no_access"),
         (MetragenApiClientError("unexpected"), "unknown"),
     ],
 )
@@ -37,6 +42,11 @@ UPDATES = pytest.mark.parametrize(
 )
 
 
+@pytest.fixture
+def portal(aioclient_mock) -> FakePortal:
+    return FakePortal(aioclient_mock)
+
+
 @pytest.fixture(autouse=True)
 def log_in(recorder_mock, mock_api_client) -> Generator:
     """Substitui o login que valida as credenciais."""
@@ -45,6 +55,7 @@ def log_in(recorder_mock, mock_api_client) -> Generator:
     ) as client_class:
         login = AsyncMock(return_value=None)
         client_class.return_value.async_login = login
+        client_class.return_value.async_get_readings = AsyncMock()
         yield login
 
 
@@ -139,3 +150,44 @@ async def test_reauth_recovers_from_an_error(
     log_in.side_effect = None
     result = await _submit(hass, flow, NEW_CREDENTIALS)
     assert result["reason"] == "reauth_successful"
+
+
+async def test_a_login_that_shows_no_readings_creates_no_entry(hass, log_in, portal):
+    portal.answers[WATER_GRID] = {"text": ""}
+    with patch(
+        "custom_components.metragen.config_flow.MetragenApiClient", MetragenApiClient
+    ):
+        result = await _submit(hass, await _start_user_flow(hass), CREDENTIALS)
+        assert result["errors"] == {"base": "no_access"}
+        portal.answers.clear()
+        result = await _submit(hass, result, CREDENTIALS)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {LOGIN: {"text": LOGIN_PAGE}},
+        {LOGIN: {"status": 503}},
+        {WATER_GRID: {"text": ""}},
+        {WATER_GRID: {"text": "<html>"}},
+    ],
+)
+async def test_the_log_never_holds_what_the_user_typed(
+    hass, log_in, portal, caplog, answers
+):
+    caplog.set_level(logging.DEBUG)
+    typed = {"username": "typed-login", "password": "typed-secret"}
+    portal.answers = answers
+    with patch(
+        "custom_components.metragen.config_flow.MetragenApiClient", MetragenApiClient
+    ):
+        result = await _submit(hass, await _start_user_flow(hass), typed)
+    assert result["errors"]
+    records = [
+        record
+        for record in caplog.records
+        if record.name == "custom_components.metragen"
+    ]
+    assert records
+    assert "typed-" not in caplog.text

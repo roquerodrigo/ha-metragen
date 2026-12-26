@@ -41,7 +41,8 @@
         "error": {
             "auth": "The portal rejected the code/e-mail or the password.",
             "connection": "Unable to connect to the Metragen portal.",
-            "unknown": "Unknown error occurred."
+            "unknown": "Unknown error occurred.",
+            "no_access": "The portal accepted the login but did not show the readings. Check the code/e-mail and the password, and try again."
         },
         "abort": {
             "already_configured": "This account is already configured.",
@@ -100,6 +101,9 @@
         },
         "update_failed": {
             "message": "Failed to query the Metragen portal: {error}"
+        },
+        "no_access_after_login": {
+            "message": "The portal accepts the login but does not show the readings. If this persists, check the password with Reconfigure."
         }
     }
 }

@@ -41,7 +41,8 @@
         "error": {
             "auth": "O portal rejeitou o código/e-mail ou a senha.",
             "connection": "Não foi possível conectar ao portal da Metragen.",
-            "unknown": "Ocorreu um erro desconhecido."
+            "unknown": "Ocorreu um erro desconhecido.",
+            "no_access": "O portal aceitou o login, mas não mostrou as leituras. Confira o código/e-mail e a senha e tente de novo."
         },
         "abort": {
             "already_configured": "Esta conta já está configurada.",
@@ -100,6 +101,9 @@
         },
         "update_failed": {
             "message": "Falha ao consultar o portal da Metragen: {error}"
+        },
+        "no_access_after_login": {
+            "message": "O portal aceita o login, mas não mostra as leituras. Se isso continuar, confira a senha em Reconfigurar."
         }
     }
 }

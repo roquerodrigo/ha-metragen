@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, cast
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
 from .api import (
@@ -12,6 +13,7 @@ from .api import (
     MetragenApiClientAuthenticationError,
     MetragenApiClientCommunicationError,
     MetragenApiClientError,
+    MetragenApiClientSessionExpiredError,
 )
 from .const import DOMAIN, LOGGER
 from .flows import MetragenOptionsFlow, build_credentials_schema
@@ -119,14 +121,20 @@ class MetragenFlowHandler(ConfigFlow, domain=DOMAIN):
         # O login é por cookies, que não podem ir para a sessão compartilhada.
         session = async_create_clientsession(self.hass, auto_cleanup=False)
         try:
-            await MetragenApiClient(
+            client = MetragenApiClient(
                 username=user_input["username"],
                 password=user_input["password"],
                 session=session,
-            ).async_login()
+            )
+            await client.async_login()
+            # O portal pode aceitar um login que não dá acesso a nada.
+            await client.async_get_readings(dt_util.now().year)
         except MetragenApiClientAuthenticationError as exception:
             LOGGER.debug("Credentials rejected: %s", exception)
             return {"base": "auth"}
+        except MetragenApiClientSessionExpiredError as exception:
+            LOGGER.debug("Login accepted without access: %s", exception)
+            return {"base": "no_access"}
         except MetragenApiClientCommunicationError as exception:
             LOGGER.debug("Portal unreachable: %s", exception)
             return {"base": "connection"}
