@@ -5,6 +5,7 @@ from .exceptions import (
     MetragenApiClientAuthenticationError,
     MetragenApiClientCommunicationError,
     MetragenApiClientError,
+    MetragenApiClientSessionExpiredError,
 )
 
 __all__ = [
@@ -12,4 +13,5 @@ __all__ = [
     "MetragenApiClientAuthenticationError",
     "MetragenApiClientCommunicationError",
     "MetragenApiClientError",
+    "MetragenApiClientSessionExpiredError",
 ]
