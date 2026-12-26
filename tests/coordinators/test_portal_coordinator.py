@@ -1,6 +1,7 @@
 import logging
+from copy import deepcopy
 from datetime import timedelta
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 from homeassistant.exceptions import ConfigEntryAuthFailed
@@ -11,12 +12,13 @@ from pytest_homeassistant.common import MockConfigEntry
 from custom_components.metragen.api import (
     MetragenApiClientAuthenticationError,
     MetragenApiClientError,
+    MetragenApiClientSessionExpiredError,
 )
 from custom_components.metragen.const import DOMAIN, FAILURE_GRACE_PERIOD
 from custom_components.metragen.coordinators import MetragenPortalCoordinator
 from custom_components.metragen.models import MetragenReadings
 
-from ..conftest import COLD_WATER_METER, GAS_METER, HOT_WATER_METER
+from ..conftest import COLD_WATER_METER
 
 EMPTY_READINGS = MetragenReadings(water=(), gas=())
 
@@ -59,43 +61,58 @@ async def test_update_data_keys_meters_by_their_key(hass, sample_readings):
     assert result["water_af1234"] is COLD_WATER_METER
 
 
-async def test_update_data_queries_the_current_year(hass, sample_readings):
+async def test_an_account_without_meters_yet_is_accepted(hass):
+    coord, _ = _make_coordinator(hass)
+    assert await coord._async_update_data() == {}
+
+
+async def test_an_empty_answer_is_an_outage_for_who_had_meters(hass, sample_payload):
+    coord, _ = _make_coordinator(hass)
+    coord.data = sample_payload
+    assert await coord._async_update_data() is sample_payload
+    coord._first_failure_at = dt_util.utcnow() - FAILURE_GRACE_PERIOD
+    with pytest.raises(UpdateFailed) as error:
+        await coord._async_update_data()
+    assert "no rows" in error.value.translation_placeholders["error"]
+
+
+async def test_the_year_is_the_local_one(hass, sample_readings, freezer):
+    freezer.move_to("2027-01-01 01:00:00+00:00")
+    await hass.config.async_set_time_zone("America/Sao_Paulo")
     coord, client = _make_coordinator(hass, readings=sample_readings)
     await coord._async_update_data()
-    client.async_get_readings.assert_awaited_once_with(dt_util.now().year)
-
-
-async def test_update_data_falls_back_to_last_year_for_kinds_without_rows(hass):
-    coord, client = _make_coordinator(hass)
-    client.async_get_readings.side_effect = [
-        MetragenReadings(water=(COLD_WATER_METER,), gas=()),
-        MetragenReadings(water=(HOT_WATER_METER,), gas=(GAS_METER,)),
-    ]
-    result = await coord._async_update_data()
-    assert set(result) == {"water_af1234", "gas_aq1234"}
-    current_year = dt_util.now().year
-    assert [call.args[0] for call in client.async_get_readings.await_args_list] == [
-        current_year,
-        current_year - 1,
-    ]
-
-
-async def test_update_data_returns_empty_payload_when_no_year_has_rows(hass):
-    coord, client = _make_coordinator(hass)
-    result = await coord._async_update_data()
-    assert result == {}
-    assert client.async_get_readings.await_count == 2
+    assert client.async_get_readings.await_args_list == [call(2026), call(2025)]
 
 
 async def test_update_data_imports_the_history_of_every_meter(
     hass, sample_readings, importer
 ):
-    coord, client = _make_coordinator(hass, readings=sample_readings)
+    coord, _ = _make_coordinator(hass, readings=sample_readings)
     payload = await coord._async_update_data()
-    importer.assert_called_once_with(hass, client)
-    [meters, listed] = importer.return_value.async_import.await_args.args
+    [meters, year] = importer.return_value.async_import.await_args.args
     assert list(meters) == list(payload.values())
-    assert listed == {dt_util.now().year: sample_readings}
+    assert year == dt_util.now().year
+
+
+async def test_a_login_without_access_is_explained(hass):
+    coord, client = _make_coordinator(hass)
+    client.async_get_readings.side_effect = MetragenApiClientSessionExpiredError("no")
+    with pytest.raises(UpdateFailed) as error:
+        await coord._async_update_data()
+    assert error.value.translation_key == "no_access_after_login"
+
+
+async def test_entities_are_only_written_when_a_value_changes(
+    hass, setup_integration, mock_api_client, sample_readings
+):
+    coord = setup_integration.runtime_data.coordinator
+    mock_api_client.async_get_readings.side_effect = lambda _year: deepcopy(
+        sample_readings
+    )
+    listener = MagicMock()
+    coord.async_add_listener(listener)
+    await coord.async_refresh()
+    listener.assert_not_called()
 
 
 async def test_update_data_skips_the_history_import_on_failure(

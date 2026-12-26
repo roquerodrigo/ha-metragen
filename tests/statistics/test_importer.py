@@ -1,3 +1,4 @@
+import json
 import logging
 from dataclasses import replace
 from datetime import date
@@ -5,11 +6,20 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant.components.recorder import get_instance
-from homeassistant.components.recorder.statistics import statistics_during_period
+from homeassistant.components.recorder.models import StatisticMeanType
+from homeassistant.components.recorder.statistics import (
+    async_add_external_statistics,
+    list_statistic_ids,
+    statistics_during_period,
+)
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
 from custom_components.metragen.api import MetragenApiClientCommunicationError
+from custom_components.metragen.api.parsers import parse_meters
+from custom_components.metragen.history import MetragenReadingsHistory
+from custom_components.metragen.history.readings_history import PREVIOUS_YEAR_INTERVAL
 from custom_components.metragen.models import MetragenMeterKind, MetragenReadings
 from custom_components.metragen.statistics import MetragenStatisticsImporter
 
@@ -49,19 +59,22 @@ def client() -> MagicMock:
 
 
 @pytest.fixture
-def import_readings(recorder_mock, hass, client):
-    """Importa as leituras que o portal lista, como numa nova consulta."""
-    importer = MetragenStatisticsImporter(hass, client)
+def import_readings(recorder_mock, hass, client, freezer):
+    """Importa as leituras que o portal lista, como na consulta do dia seguinte."""
+    history = MetragenReadingsHistory(client)
+    importer = MetragenStatisticsImporter(hass, history)
 
     async def _import(*readings, after_restart=False) -> None:
-        nonlocal importer
+        nonlocal history, importer
         if after_restart:
-            importer = MetragenStatisticsImporter(hass, client)
+            history = MetragenReadingsHistory(client)
+            importer = MetragenStatisticsImporter(hass, history)
+        freezer.tick(PREVIOUS_YEAR_INTERVAL)
         client.async_get_readings.reset_mock()
         client.listing = _listing(*readings)
         current_year = max(client.listing)
-        current = client.listing[current_year]
-        await importer.async_import(current.meters, {current_year: current})
+        payload = await history.async_refresh(current_year)
+        await importer.async_import(payload.values(), current_year)
         await async_wait_recording_done(hass)
 
     return _import
@@ -107,6 +120,19 @@ def adjust_sum(recorder_mock, hass):
     return _adjust
 
 
+def _fail_on(client, *years) -> None:
+    """Faz o portal falhar só nestes anos."""
+
+    down = MetragenApiClientCommunicationError("down")
+
+    async def _answer(year):
+        if year in years:
+            raise down
+        return client.listing.get(year, MetragenReadings(water=(), gas=()))
+
+    client.async_get_readings.side_effect = _answer
+
+
 def _years_asked(client) -> list[int]:
     return [call.args[0] for call in client.async_get_readings.await_args_list]
 
@@ -129,14 +155,14 @@ async def test_first_import_walks_back_until_an_empty_year(import_readings, clie
     await import_readings(
         make_reading(2022, 5, 1.0, 1.0), make_reading(2025, 5, 2.0, 1.0), DECEMBER
     )
-    assert _years_asked(client) == [2025, 2024]
+    assert _years_asked(client) == [2026, 2025, 2024]
 
 
 async def test_first_import_goes_back_ten_years_at_most(import_readings, client):
     await import_readings(
         *(make_reading(year, 5, 1.0, 1.0) for year in range(2005, 2027))
     )
-    assert _years_asked(client) == list(range(2025, 2015, -1))
+    assert _years_asked(client) == list(range(2026, 2015, -1))
 
 
 async def test_closed_years_are_asked_once(import_readings, client):
@@ -144,14 +170,14 @@ async def test_closed_years_are_asked_once(import_readings, client):
     history = [make_reading(year, 5, 1.0, None) for year in (2024, 2025)]
     await import_readings(*history, unknown)
     await import_readings(*history, unknown)
-    assert _years_asked(client) == [2025]
+    assert _years_asked(client) == [2026, 2025]
 
 
 async def test_later_imports_ask_only_the_previous_year(import_readings, client):
     history = [make_reading(year, 5, 1.0, 1.0) for year in (2024, 2025, 2026)]
     await import_readings(*history)
     await import_readings(*history, after_restart=True)
-    assert _years_asked(client) == [2025]
+    assert _years_asked(client) == [2026, 2025]
 
 
 async def test_a_reading_published_in_december_and_only_seen_in_january_is_kept(
@@ -327,30 +353,140 @@ async def test_a_new_time_zone_does_not_duplicate_the_months(
     ]
 
 
-async def test_a_portal_failure_postpones_the_import(
-    hass, client, import_readings, stored_series
+async def test_a_failed_previous_year_does_not_hold_the_current_one(
+    client, import_readings, stored_series
 ):
-    client.async_get_readings.side_effect = MetragenApiClientCommunicationError("down")
-    await import_readings(DECEMBER)
+    await import_readings(NOVEMBER)
+    _fail_on(client, 2026)
+    await import_readings(NOVEMBER, DECEMBER, JANUARY, after_restart=True)
+    assert [row[1:] for row in await stored_series(CONSUMPTION_ID)] == [
+        (111.0, 11.0),
+        (136.0, 24.0),
+    ]
+    _fail_on(client)
+    await import_readings(NOVEMBER, DECEMBER, JANUARY)
+    assert [row[1:] for row in await stored_series(CONSUMPTION_ID)] == [
+        (111.0, 11.0),
+        (123.0, 23.0),
+        (136.0, 36.0),
+    ]
+
+
+async def test_a_failed_year_asks_for_no_other_until_the_next_poll(
+    client, import_readings
+):
+    _fail_on(client, 2026)
+    await import_readings(OCTOBER, JANUARY)
+    assert _years_asked(client) == [2027, 2026]
+
+
+async def test_the_first_import_waits_for_the_whole_history(
+    client, import_readings, stored_series
+):
+    older = make_reading(2024, 5, 50.0, 5.0)
+    previous = make_reading(2025, 5, 60.0, 6.0)
+    _fail_on(client, 2024)
+    await import_readings(older, previous, DECEMBER)
     assert await stored_series(CONSUMPTION_ID) == []
-    client.async_get_readings.side_effect = lambda year: client.listing.get(
-        year, MetragenReadings(water=(), gas=())
-    )
-    await import_readings(DECEMBER)
-    assert [row[2] for row in await stored_series(CONSUMPTION_ID)] == [12.0]
+    _fail_on(client)
+    await import_readings(older, previous, DECEMBER)
+    assert [row[2] for row in await stored_series(CONSUMPTION_ID)] == [5, 11, 23]
+
+
+async def test_a_long_absence_waits_for_the_years_that_failed(
+    client, import_readings, stored_series
+):
+    skipped_year = make_reading(2027, 6, 200.0, 5.0)
+    latest = make_reading(2028, 1, 210.0, 6.0)
+    await import_readings(NOVEMBER)
+    _fail_on(client, 2026)
+    await import_readings(NOVEMBER, DECEMBER, skipped_year, latest, after_restart=True)
+    assert [row[2] for row in await stored_series(CONSUMPTION_ID)] == [11]
+    _fail_on(client)
+    await import_readings(NOVEMBER, DECEMBER, skipped_year, latest)
+    assert [row[2] for row in await stored_series(CONSUMPTION_ID)] == [11, 23, 28, 34]
+
+
+async def test_a_month_with_two_rows_keeps_what_was_stored(
+    hass, import_readings, stored_series
+):
+    """
+    A linha gravada por uma versão que somava as duas não é refeita.
+
+    O estado do custo é o da última linha do mês, e somar as duas o mudaria.
+    """
+    first = {"Ano": 2026, "Mes": 12, "Medidor": "AF5678", "Leitura": "118000"}
+    rows = [
+        first | {"Consumodiv": 7.0, "Valordiv": 70.0},
+        first | {"Leitura": "123000", "Consumodiv": 5.0, "Valordiv": 50.0},
+    ]
+    [meter] = parse_meters(MetragenMeterKind.WATER, json.dumps({"Data": rows}))
+    for statistic_id, state, total in (
+        (CONSUMPTION_ID, 123.0, 12.0),
+        (COST_ID, 50.0, 120.0),
+    ):
+        async_add_external_statistics(
+            hass,
+            {
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": "AF5678",
+                "source": "metragen",
+                "statistic_id": statistic_id,
+                "unit_class": None if statistic_id == COST_ID else "volume",
+                "unit_of_measurement": "BRL" if statistic_id == COST_ID else "m³",
+            },
+            [
+                {
+                    "start": dt_util.start_of_local_day(date(2026, 12, 1)),
+                    "state": state,
+                    "sum": total,
+                }
+            ],
+        )
+    await async_wait_recording_done(hass)
+    await import_readings(*meter.readings)
+    assert [row[1:] for row in await stored_series(CONSUMPTION_ID)] == [(123.0, 12.0)]
+    assert [row[1:] for row in await stored_series(COST_ID)] == [(50.0, 120.0)]
+
+
+async def test_the_series_follow_a_new_language_without_new_months(
+    hass, setup_integration
+):
+    async def _names() -> dict[str, str]:
+        await async_wait_recording_done(hass)
+        metadata = await get_instance(hass).async_add_executor_job(
+            list_statistic_ids,
+            hass,
+            {"metragen:af1234_water", "metragen:af1234_water_cost"},
+        )
+        return {item["statistic_id"]: item["name"] for item in metadata}
+
+    assert await _names() == {
+        "metragen:af1234_water": "AF1234 Cold Water",
+        "metragen:af1234_water_cost": "AF1234 Cold Water Monthly Cost",
+    }
+    hass.config.language = "pt-BR"
+    for category in ("device", "entity"):
+        await async_get_translations(hass, "pt-BR", category, ["metragen"])
+    await setup_integration.runtime_data.coordinator.async_refresh()
+    assert await _names() == {
+        "metragen:af1234_water": "AF1234 Água Fria",
+        "metragen:af1234_water_cost": "AF1234 Água Fria Custo Mensal",
+    }
 
 
 async def test_the_log_never_names_the_meter(client, import_readings, caplog):
     caplog.set_level(logging.DEBUG)
     await import_readings(NOVEMBER, DECEMBER)
-    client.async_get_readings.side_effect = MetragenApiClientCommunicationError("down")
-    await import_readings(DECEMBER, after_restart=True)
+    _fail_on(client, 2025)
+    await import_readings(NOVEMBER, DECEMBER, after_restart=True)
     messages = [
         record.getMessage().lower()
         for record in caplog.records
         if record.name == "custom_components.metragen"
     ]
-    assert len(messages) == 3
+    assert any("incomplete reading history" in message for message in messages)
     assert not [message for message in messages if "af5678" in message]
 
 
@@ -361,8 +497,10 @@ async def test_each_kind_of_the_same_code_has_its_own_series(
         water=(make_meter(MetragenMeterKind.WATER, "AQ5678", [NOVEMBER]),),
         gas=(make_meter(MetragenMeterKind.GAS, "AQ5678", [DECEMBER]),),
     )
-    importer = MetragenStatisticsImporter(hass, client)
-    await importer.async_import(listing.meters, {2026: listing})
+    client.listing = {2026: listing}
+    history = MetragenReadingsHistory(client)
+    payload = await history.async_refresh(2026)
+    await MetragenStatisticsImporter(hass, history).async_import(payload.values(), 2026)
     await async_wait_recording_done(hass)
     assert [row[2] for row in await stored_series("metragen:aq5678_water")] == [11.0]
     assert [row[2] for row in await stored_series("metragen:aq5678_gas")] == [12.0]
