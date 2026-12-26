@@ -72,10 +72,11 @@ custom_components/metragen/
 ├── brand/             # ícones da integração
 ├── config_flow.py     # passos user, reauth e reconfigure
 ├── const.py           # domínio, URL do portal e intervalos
-├── coordinators/      # atualização com fallback de ano e tolerância de 24 horas para quedas
+├── coordinators/      # atualização com tolerância de 24 horas para quedas
 ├── diagnostics.py     # diagnóstico com login, senha e códigos de medidor ocultados
 ├── entities/          # entidade base vinculada a um medidor
 ├── flows/             # options flow e formulário das credenciais
+├── history/           # memória das leituras de cada ano já consultado
 ├── manifest.json
 ├── models/            # tipos de dados, agrupados por assunto
 ├── sensor/            # um arquivo por sensor
