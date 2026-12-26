@@ -45,6 +45,7 @@ o português do Brasil é o idioma do repositório.
   | `coordinators/` | um coordinator por arquivo |
   | `entities/` | a entidade base |
   | `flows/` | o options flow e o formulário das credenciais |
+  | `history/` | a memória das leituras de cada ano já consultado |
   | `models/` | os tipos de dados, agrupados por assunto (`meter/`, `config/`, `diagnostics/`) |
   | `sensor/` | uma entidade por arquivo, e o `__init__.py` com `PARALLEL_UPDATES` e `async_setup_entry` |
   | `statistics/` | a importação do histórico mensal para as estatísticas |

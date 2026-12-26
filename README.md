@@ -151,16 +151,16 @@ leitura por mês, os valores mudam uma vez por mês.
 
 Na primeira atualização, a integração volta ano a ano no portal, até 10 anos
 antes do atual, e importa todos os meses que encontrar. Depois disso, ela
-confere o ano atual e o anterior a cada consulta. Um mês publicado com atraso,
+confere o ano atual a cada consulta e o anterior uma vez por dia. Um mês publicado com atraso,
 ou enquanto o Home Assistant estava desligado, entra no lugar certo, e um mês
 que o portal corrigir é acertado também no histórico. Um mês sem valor fica de
 fora até o portal informá-lo. Um ajuste que você fizer na soma de uma série é
 mantido enquanto o portal não mudar aquele mês.
 
-No começo do ano, enquanto o portal ainda não tem leituras do ano corrente, os
-sensores continuam mostrando a última leitura do ano anterior.
+No começo do ano, cada medidor que ainda não tem leitura no ano corrente
+continua mostrando a última do ano anterior.
 
-Se o portal sair do ar, os sensores mantêm os últimos valores por até 24 horas
+Se o portal sair do ar ou não listar nenhum medidor, os sensores mantêm os últimos valores por até 24 horas
 antes de ficarem indisponíveis.
 
 ## Solução de problemas
@@ -195,6 +195,11 @@ dos medidores são removidos desse arquivo.
 
 ## Limitações conhecidas
 
+- O portal pode aceitar um login que não dá acesso às leituras, e a integração não
+  tem como saber se a senha está errada ou se o portal está com defeito. A
+  configuração não aceita um login assim. Se isso começar a acontecer depois, a
+  integração continua tentando e explica o problema na página dela, mas não pede
+  a senha nova: use **Reconfigurar**.
 - O portal informa uma leitura por mês. Não há consumo diário nem por hora.
 - Uma correção que o portal fizer em meses anteriores ao ano passado não chega ao
   histórico. Uma que mude só o consumo, e não a leitura, só é percebida com o Home
