@@ -1,29 +1,27 @@
 """Plataforma de sensores do metragen."""
 
-from __future__ import annotations
-
 from typing import TYPE_CHECKING
 
 from homeassistant.core import callback
 
-from .monthly_consumption import MetragenMonthlyConsumptionSensor
-from .monthly_cost import MetragenMonthlyCostSensor
-from .reading import MetragenReadingSensor
-from .yearly_consumption import MetragenYearlyConsumptionSensor
+from .monthly_consumption_sensor import MetragenMonthlyConsumptionSensor
+from .monthly_cost_sensor import MetragenMonthlyCostSensor
+from .reading_sensor import MetragenReadingSensor
+from .yearly_consumption_sensor import MetragenYearlyConsumptionSensor
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
-    from homeassistant.helpers.entity_platform import AddEntitiesCallback
+    from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-    from ..coordinator import MetragenDataUpdateCoordinator
-    from ..data import MetragenConfigEntry, MetragenMeter, MetragenPayload
-    from ..entity import MetragenEntity
+    from ..coordinators import MetragenPortalCoordinator
+    from ..entities import MetragenEntity
+    from ..models import MetragenConfigEntry, MetragenMeter, MetragenPayload
 
 
 async def async_setup_entry(
     hass: HomeAssistant,  # noqa: ARG001
     entry: MetragenConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Configura os sensores, adicionando medidores conforme o portal os lista."""
     coordinator = entry.runtime_data.coordinator
@@ -53,7 +51,7 @@ async def async_setup_entry(
 
 
 def _entities_for_meter(
-    coordinator: MetragenDataUpdateCoordinator,
+    coordinator: MetragenPortalCoordinator,
     meter: MetragenMeter,
 ) -> tuple[MetragenEntity, ...]:
     """Retorna os sensores que todo medidor expõe."""

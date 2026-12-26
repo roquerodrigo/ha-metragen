@@ -237,7 +237,11 @@ EXPECTED_STATES = {
     "gas_aq5678": ("56.7", "2.2", "63.45678", "4.3"),
 }
 SENSOR_ATTRIBUTES = {
-    "reading": {"state_class": "total_increasing", "unit_of_measurement": "m³"},
+    "reading": {
+        "icon": "mdi:counter",
+        "state_class": "total_increasing",
+        "unit_of_measurement": "m³",
+    },
     "monthly_consumption": {
         "last_reset": "2026-02-01T00:00:00-03:00",
         "state_class": "total",

@@ -1,9 +1,0 @@
-{
-    "entity": {
-        "sensor": {
-            "reading": {
-                "default": "mdi:counter"
-            }
-        }
-    }
-}

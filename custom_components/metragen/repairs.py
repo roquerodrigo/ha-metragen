@@ -7,8 +7,6 @@ da integração para expor ao usuário um problema recuperável; a interface
 mostra o botão "Corrigir", que volta para cá por ``async_create_fix_flow``.
 """
 
-from __future__ import annotations
-
 from typing import TYPE_CHECKING
 
 from homeassistant.components.repairs import ConfirmRepairFlow, RepairsFlow

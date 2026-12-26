@@ -1,7 +1,5 @@
 """Suporte a diagnóstico do metragen."""
 
-from __future__ import annotations
-
 from dataclasses import asdict
 from typing import TYPE_CHECKING, cast
 
@@ -13,7 +11,7 @@ if TYPE_CHECKING:
 
     from homeassistant.core import HomeAssistant
 
-    from .data import (
+    from .models import (
         JsonObject,
         MetragenConfigEntry,
         MetragenDiagnosticsEntry,
@@ -22,7 +20,9 @@ if TYPE_CHECKING:
     )
 
 # O título da entrada é o login, e o código do medidor identifica a unidade.
-TO_REDACT: frozenset[str] = frozenset({CONF_PASSWORD, CONF_USERNAME, "title", "code"})
+TO_REDACT: frozenset[str] = frozenset(
+    {CONF_PASSWORD, CONF_USERNAME, "title", "code", "slug"}
+)
 
 
 async def async_get_config_entry_diagnostics(
