@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date
 from unittest.mock import MagicMock
 
@@ -113,6 +114,27 @@ async def test_meters_dropped_by_the_portal_become_unavailable(
     await hass.async_block_till_done()
     state = _state_by_unique_id(hass, setup_integration, "water_af1234_reading")
     assert state.state == "unavailable"
+
+
+async def test_a_value_the_portal_does_not_inform_is_unknown(hass, setup_integration):
+    meter = make_meter(
+        MetragenMeterKind.WATER,
+        "AF1234",
+        [replace(make_reading(2026, 8, 1.0, None, None), current_reading=None)],
+    )
+    setup_integration.runtime_data.coordinator.async_set_updated_data(
+        {meter.key: meter}
+    )
+    await hass.async_block_till_done()
+    for sensor in (
+        "reading",
+        "monthly_consumption",
+        "monthly_cost",
+        "yearly_consumption",
+    ):
+        state = _state_by_unique_id(hass, setup_integration, f"water_af1234_{sensor}")
+        assert state.state == "unknown"
+        assert state.attributes["month"] == 8
 
 
 def test_reading_sensor_unique_id(sample_payload):
