@@ -22,6 +22,9 @@ def parse_meters(kind: MetragenMeterKind, text: str) -> tuple[MetragenMeter, ...
     """
     Agrupa as linhas de um grid por medidor, com as leituras em ordem de mês.
 
+    De duas linhas do mesmo medidor e mês vale a última. Somá-las mudaria o valor já
+    guardado nas estatísticas.
+
     Um grid sem linhas é um ano sem leituras. Já um grid em que nenhuma linha se
     aproveita é um formato desconhecido, e levanta um erro em vez de passar por vazio.
     """
@@ -34,7 +37,7 @@ def parse_meters(kind: MetragenMeterKind, text: str) -> tuple[MetragenMeter, ...
         msg = f"Failed to parse {what}: unexpected shape"
         raise MetragenApiClientError(msg)
 
-    readings_by_code: dict[str, list[MetragenMeterReading]] = {}
+    readings_by_code: dict[str, dict[tuple[int, int], MetragenMeterReading]] = {}
     unreadable = 0
     for row in rows:
         code = row.get("Medidor") if isinstance(row, Mapping) else None
@@ -42,7 +45,8 @@ def parse_meters(kind: MetragenMeterKind, text: str) -> tuple[MetragenMeter, ...
         if reading is None or not isinstance(code, str) or not code.strip():
             unreadable += 1
         else:
-            readings_by_code.setdefault(code, []).append(reading)
+            months = readings_by_code.setdefault(code, {})
+            months[reading.year, reading.month] = reading
     if unreadable:
         LOGGER.debug("Skipped %d unreadable rows of %s", unreadable, what)
         if not readings_by_code:
@@ -53,11 +57,9 @@ def parse_meters(kind: MetragenMeterKind, text: str) -> tuple[MetragenMeter, ...
             kind=kind,
             code=code,
             slug=slugify(code),
-            readings=tuple(
-                sorted(readings, key=lambda reading: (reading.year, reading.month)),
-            ),
+            readings=tuple(months[month] for month in sorted(months)),
         )
-        for code, readings in sorted(readings_by_code.items())
+        for code, months in sorted(readings_by_code.items())
     )
 
 
