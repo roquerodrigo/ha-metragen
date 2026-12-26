@@ -86,18 +86,5 @@
         "update_failed": {
             "message": "Failed to query the Metragen portal: {error}"
         }
-    },
-    "issues": {
-        "deprecated_api": {
-            "title": "Deprecated API endpoint in use",
-            "fix_flow": {
-                "step": {
-                    "confirm": {
-                        "title": "Switch to the supported API",
-                        "description": "The endpoint this integration was using has been deprecated. Click submit to acknowledge; update the integration's config to use the new endpoint."
-                    }
-                }
-            }
-        }
     }
 }
