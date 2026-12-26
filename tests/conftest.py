@@ -24,13 +24,13 @@ def make_reading(
     year: int,
     month: int,
     current: float,
-    consumption: float,
-    cost: float = 0.0,
+    consumption: float | None,
+    cost: float | None = 0.0,
 ) -> MetragenMeterReading:
     return MetragenMeterReading(
         year=year,
         month=month,
-        previous_reading=round(current - consumption, 3),
+        previous_reading=round(current - (consumption or 0), 3),
         current_reading=current,
         consumption=consumption,
         cost=cost,

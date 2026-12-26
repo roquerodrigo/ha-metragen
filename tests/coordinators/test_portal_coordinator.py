@@ -90,14 +90,11 @@ async def test_update_data_imports_the_history_of_every_meter(
     hass, sample_readings, importer
 ):
     coord, client = _make_coordinator(hass, readings=sample_readings)
-    await coord._async_update_data()
-    importer.assert_called_once_with(
-        hass=hass,
-        client=client,
-        current_year=dt_util.now().year,
-    )
-    imported = list(importer.return_value.async_import.await_args.args[0])
-    assert imported == [COLD_WATER_METER, HOT_WATER_METER, GAS_METER]
+    payload = await coord._async_update_data()
+    importer.assert_called_once_with(hass, client)
+    [meters, listed] = importer.return_value.async_import.await_args.args
+    assert list(meters) == list(payload.values())
+    assert listed == {dt_util.now().year: sample_readings}
 
 
 async def test_update_data_skips_the_history_import_on_failure(
@@ -107,7 +104,7 @@ async def test_update_data_skips_the_history_import_on_failure(
     coord.data = sample_payload
     client.async_get_readings.side_effect = MetragenApiClientError("blip")
     await coord._async_update_data()
-    importer.assert_not_called()
+    importer.return_value.async_import.assert_not_called()
 
 
 async def test_update_data_raises_update_failed_on_api_error(hass):

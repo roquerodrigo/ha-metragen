@@ -13,3 +13,8 @@ class MetragenReadings:
 
     water: tuple[MetragenMeter, ...]
     gas: tuple[MetragenMeter, ...]
+
+    @property
+    def meters(self) -> tuple[MetragenMeter, ...]:
+        """Retorna os medidores dos dois tipos."""
+        return (*self.water, *self.gas)
