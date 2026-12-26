@@ -1,9 +1,10 @@
+from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from homeassistant import config_entries
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
-from pytest_homeassistant.common import MockConfigEntry
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from custom_components.metragen.api import (
     MetragenApiClientAuthenticationError,
@@ -12,246 +13,129 @@ from custom_components.metragen.api import (
 )
 from custom_components.metragen.const import DOMAIN
 
-USER_INPUT = {"username": "user", "password": "pass"}
-NEW_INPUT = {"username": "user", "password": "newpass"}
+from .conftest import CREDENTIALS, UNIQUE_ID, setups_since_the_last_reset
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+NEW_CREDENTIALS = {**CREDENTIALS, "password": "new-test-password"}
+OTHER_ACCOUNT = {"username": "jane@example.com", "password": "test-password"}
+ERRORS = pytest.mark.parametrize(
+    ("exception", "error"),
+    [
+        (MetragenApiClientAuthenticationError("rejected"), "auth"),
+        (MetragenApiClientCommunicationError("offline"), "connection"),
+        (MetragenApiClientError("unexpected"), "unknown"),
+    ],
+)
+UPDATES = pytest.mark.parametrize(
+    ("start", "reason"),
+    [
+        ("start_reauth_flow", "reauth_successful"),
+        ("start_reconfigure_flow", "reconfigure_successful"),
+    ],
+)
 
 
 @pytest.fixture(autouse=True)
-def _recorder(recorder_mock):
-    """Todo fluxo carrega a integração, cujas dependências incluem o recorder."""
-
-
-def _patch_client():
-    return patch("custom_components.metragen.config_flow.MetragenApiClient")
+def log_in(recorder_mock, mock_api_client) -> Generator:
+    """Substitui o login que valida as credenciais."""
+    with patch(
+        "custom_components.metragen.config_flow.MetragenApiClient"
+    ) as client_class:
+        login = AsyncMock(return_value=None)
+        client_class.return_value.async_login = login
+        yield login
 
 
 async def _start_user_flow(hass):
     return await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
+        DOMAIN, context={"source": SOURCE_USER}
     )
 
 
-async def test_step_user_shows_form(hass):
-    result = await _start_user_flow(hass)
-    assert result["type"] == FlowResultType.FORM
-    assert result["step_id"] == "user"
+async def _submit(hass, flow, user_input):
+    result = await hass.config_entries.flow.async_configure(flow["flow_id"], user_input)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    return result
 
 
-async def test_step_user_success_creates_entry(hass):
-    with _patch_client() as mock:
-        mock.return_value.async_login = AsyncMock(return_value=None)
-        result = await _start_user_flow(hass)
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], user_input=USER_INPUT
-        )
-    assert result["type"] == FlowResultType.CREATE_ENTRY
-    assert result["title"] == "user"
-    assert result["data"] == USER_INPUT
+async def test_user_creates_the_entry(hass):
+    flow = await _start_user_flow(hass)
+    assert flow["type"] is FlowResultType.FORM
+    result = await _submit(hass, flow, CREDENTIALS)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == CREDENTIALS["username"]
+    assert result["data"] == CREDENTIALS
+    assert result["result"].unique_id == UNIQUE_ID
 
 
-async def test_step_user_success_sets_unique_id(hass):
-    with _patch_client() as mock:
-        mock.return_value.async_login = AsyncMock(return_value=None)
-        flow = await _start_user_flow(hass)
-        await hass.config_entries.flow.async_configure(
-            flow["flow_id"], user_input=USER_INPUT
-        )
-    entry = hass.config_entries.async_entries(DOMAIN)[0]
-    assert entry.unique_id == "user"
+@ERRORS
+async def test_user_recovers_from_an_error(hass, log_in, exception, error):
+    flow = await _start_user_flow(hass)
+    log_in.side_effect = exception
+    result = await _submit(hass, flow, CREDENTIALS)
+    assert result["errors"] == {"base": error}
+    log_in.side_effect = None
+    result = await _submit(hass, flow, CREDENTIALS)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-async def test_step_user_duplicate_aborts(hass):
-    with _patch_client() as mock:
-        mock.return_value.async_login = AsyncMock(return_value=None)
-        flow1 = await _start_user_flow(hass)
-        await hass.config_entries.flow.async_configure(
-            flow1["flow_id"], user_input=USER_INPUT
-        )
-        flow2 = await _start_user_flow(hass)
-        result = await hass.config_entries.flow.async_configure(
-            flow2["flow_id"], user_input=USER_INPUT
-        )
-    assert result["type"] == FlowResultType.ABORT
+async def test_user_aborts_on_a_configured_account(hass, config_entry):
+    result = await _submit(hass, await _start_user_flow(hass), CREDENTIALS)
+    assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
 
 
-async def test_step_user_auth_error_shows_auth(hass):
-    with _patch_client() as mock:
-        mock.return_value.async_login = AsyncMock(
-            side_effect=MetragenApiClientAuthenticationError("bad")
-        )
-        flow = await _start_user_flow(hass)
-        result = await hass.config_entries.flow.async_configure(
-            flow["flow_id"], user_input=USER_INPUT
-        )
-    assert result["type"] == FlowResultType.FORM
-    assert result["errors"]["base"] == "auth"
-
-
-async def test_step_user_communication_error_shows_connection(hass):
-    with _patch_client() as mock:
-        mock.return_value.async_login = AsyncMock(
-            side_effect=MetragenApiClientCommunicationError("down")
-        )
-        flow = await _start_user_flow(hass)
-        result = await hass.config_entries.flow.async_configure(
-            flow["flow_id"], user_input=USER_INPUT
-        )
-    assert result["type"] == FlowResultType.FORM
-    assert result["errors"]["base"] == "connection"
-
-
-async def test_step_user_generic_error_shows_unknown(hass):
-    with _patch_client() as mock:
-        mock.return_value.async_login = AsyncMock(
-            side_effect=MetragenApiClientError("oops")
-        )
-        flow = await _start_user_flow(hass)
-        result = await hass.config_entries.flow.async_configure(
-            flow["flow_id"], user_input=USER_INPUT
-        )
-    assert result["type"] == FlowResultType.FORM
-    assert result["errors"]["base"] == "unknown"
-
-
-# --- Reautenticação --------------------------------------------------------
-
-
-def _existing_entry(hass) -> MockConfigEntry:
-    entry = MockConfigEntry(domain=DOMAIN, data=USER_INPUT, unique_id="user")
-    entry.add_to_hass(hass)
-    return entry
-
-
-async def test_reauth_shows_confirm_form(hass):
-    entry = _existing_entry(hass)
-    result = await entry.start_reauth_flow(hass)
-    assert result["type"] == FlowResultType.FORM
-    assert result["step_id"] == "reauth_confirm"
-
-
-async def test_reauth_success_updates_entry(hass):
-    entry = _existing_entry(hass)
-    with _patch_client() as mock:
-        mock.return_value.async_login = AsyncMock(return_value=None)
-        result = await entry.start_reauth_flow(hass)
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], user_input=NEW_INPUT
-        )
-    assert result["type"] == FlowResultType.ABORT
-    assert result["reason"] == "reauth_successful"
-    assert entry.data["password"] == "newpass"
-
-
-async def test_reauth_different_account_aborts(hass):
-    entry = _existing_entry(hass)
-    with _patch_client() as mock:
-        mock.return_value.async_login = AsyncMock(return_value=None)
-        result = await entry.start_reauth_flow(hass)
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            user_input={"username": "another_user", "password": "newpass"},
-        )
-    assert result["type"] == FlowResultType.ABORT
-    assert result["reason"] == "unique_id_mismatch"
-    assert entry.data["username"] == "user"
-    assert entry.data["password"] == "pass"
-
-
-async def test_reauth_auth_error_shows_auth(hass):
-    entry = _existing_entry(hass)
-    with _patch_client() as mock:
-        mock.return_value.async_login = AsyncMock(
-            side_effect=MetragenApiClientAuthenticationError("nope")
-        )
-        result = await entry.start_reauth_flow(hass)
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], user_input=NEW_INPUT
-        )
-    assert result["type"] == FlowResultType.FORM
-    assert result["errors"]["base"] == "auth"
-
-
-# --- Reconfiguração --------------------------------------------------------
-
-
-async def test_reconfigure_shows_form(hass):
-    entry = _existing_entry(hass)
-    result = await entry.start_reconfigure_flow(hass)
-    assert result["type"] == FlowResultType.FORM
-    assert result["step_id"] == "reconfigure"
-
-
-async def test_reconfigure_success_updates_entry(hass):
-    entry = _existing_entry(hass)
-    with _patch_client() as mock:
-        mock.return_value.async_login = AsyncMock(return_value=None)
-        result = await entry.start_reconfigure_flow(hass)
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], user_input=NEW_INPUT
-        )
-    assert result["type"] == FlowResultType.ABORT
-    assert result["reason"] == "reconfigure_successful"
-    assert entry.data["password"] == "newpass"
-
-
-async def test_reconfigure_different_account_aborts(hass):
-    entry = _existing_entry(hass)
-    with _patch_client() as mock:
-        mock.return_value.async_login = AsyncMock(return_value=None)
-        result = await entry.start_reconfigure_flow(hass)
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            user_input={"username": "another_user", "password": "newpass"},
-        )
-    assert result["type"] == FlowResultType.ABORT
-    assert result["reason"] == "unique_id_mismatch"
-    assert entry.data["username"] == "user"
-    assert entry.data["password"] == "pass"
-
-
-async def test_reconfigure_communication_error_shows_connection(hass):
-    entry = _existing_entry(hass)
-    with _patch_client() as mock:
-        mock.return_value.async_login = AsyncMock(
-            side_effect=MetragenApiClientCommunicationError("down")
-        )
-        result = await entry.start_reconfigure_flow(hass)
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], user_input=NEW_INPUT
-        )
-    assert result["type"] == FlowResultType.FORM
-    assert result["errors"]["base"] == "connection"
-
-
-async def test_reconfigure_generic_error_shows_unknown(hass):
-    entry = _existing_entry(hass)
-    with _patch_client() as mock:
-        mock.return_value.async_login = AsyncMock(
-            side_effect=MetragenApiClientError("oops")
-        )
-        result = await entry.start_reconfigure_flow(hass)
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], user_input=NEW_INPUT
-        )
-    assert result["type"] == FlowResultType.FORM
-    assert result["errors"]["base"] == "unknown"
-
-
 @pytest.mark.parametrize(
-    "login_error", [None, MetragenApiClientAuthenticationError("bad")]
+    "failure", [None, MetragenApiClientCommunicationError("offline")]
 )
-async def test_credential_check_closes_its_session(hass, login_error):
-    session = AsyncMock()
-    with (
-        _patch_client() as mock,
-        patch(
-            "custom_components.metragen.config_flow.async_create_clientsession",
-            return_value=session,
-        ),
-        patch("custom_components.metragen.async_setup_entry", return_value=True),
-    ):
-        mock.return_value.async_login = AsyncMock(side_effect=login_error)
-        result = await _start_user_flow(hass)
-        await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
-    session.close.assert_awaited_once()
+async def test_validation_releases_its_session(hass, log_in, failure):
+    log_in.side_effect = failure
+    with patch(
+        "custom_components.metragen.config_flow.async_create_clientsession"
+    ) as create:
+        sessions = []
+        create.side_effect = lambda *args, **kwargs: (
+            sessions.append(async_create_clientsession(*args, **kwargs)) or sessions[-1]
+        )
+        await _submit(hass, await _start_user_flow(hass), CREDENTIALS)
+    create.assert_called_once_with(hass, auto_cleanup=False)
+    assert [session.closed for session in sessions] == [True]
+
+
+@UPDATES
+async def test_new_credentials_reload_a_loaded_entry_once(
+    hass, setup_integration, mock_api_client, start, reason
+):
+    flow = await getattr(setup_integration, start)(hass)
+    mock_api_client.async_get_readings.reset_mock()
+    result = await _submit(hass, flow, NEW_CREDENTIALS)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+    assert setup_integration.data == NEW_CREDENTIALS
+    assert setup_integration.state is ConfigEntryState.LOADED
+    assert setups_since_the_last_reset(mock_api_client) == 1
+
+
+@UPDATES
+async def test_the_credentials_of_another_account_are_refused(
+    hass, setup_integration, start, reason
+):
+    flow = await getattr(setup_integration, start)(hass)
+    result = await _submit(hass, flow, OTHER_ACCOUNT)
+    assert result["reason"] == "unique_id_mismatch"
+    assert setup_integration.data == CREDENTIALS
+
+
+@ERRORS
+async def test_reauth_recovers_from_an_error(
+    hass, setup_integration, log_in, exception, error
+):
+    flow = await setup_integration.start_reauth_flow(hass)
+    log_in.side_effect = exception
+    result = await _submit(hass, flow, NEW_CREDENTIALS)
+    assert result["errors"] == {"base": error}
+    log_in.side_effect = None
+    result = await _submit(hass, flow, NEW_CREDENTIALS)
+    assert result["reason"] == "reauth_successful"
