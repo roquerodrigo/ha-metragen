@@ -96,9 +96,13 @@ com a cobrança do aquecimento.
 | Entidade       | Tipo   | Unidade | Mostra                                                 |
 |----------------|--------|---------|--------------------------------------------------------|
 | Leitura        | Sensor | m³      | O valor do contador na última leitura publicada        |
-| Consumo Mensal | Sensor | m³      | O volume cobrado no mês da última leitura              |
+| Consumo mensal | Sensor | m³      | O volume cobrado no mês da última leitura              |
 | Custo Mensal   | Sensor | BRL     | O valor cobrado por esse medidor no mês da última leitura |
-| Consumo Anual  | Sensor | m³      | O volume somado desde a primeira leitura do ano        |
+| Consumo anual  | Sensor | m³      | O volume somado desde a primeira leitura do ano        |
+
+Um número que o portal não informa aparece como desconhecido até ele ser
+publicado. O mesmo vale para o Consumo anual quando falta o consumo de um dos
+meses.
 
 Todos os sensores trazem os atributos `meter_code`, `year` e `month`, que
 dizem a qual medidor e a qual mês de cobrança o valor se refere.
@@ -146,8 +150,12 @@ Morador que você abre no navegador, com o seu login, e busca as leituras de
 leitura por mês, os valores mudam uma vez por mês.
 
 Na primeira atualização, a integração volta ano a ano no portal, até 10 anos
-antes do atual, e importa todos os meses que encontrar. Depois disso, ela só
-acrescenta os meses novos.
+antes do atual, e importa todos os meses que encontrar. Depois disso, ela
+confere o ano atual e o anterior a cada consulta. Um mês publicado com atraso,
+ou enquanto o Home Assistant estava desligado, entra no lugar certo, e um mês
+que o portal corrigir é acertado também no histórico. Um mês sem valor fica de
+fora até o portal informá-lo. Um ajuste que você fizer na soma de uma série é
+mantido enquanto o portal não mudar aquele mês.
 
 No começo do ano, enquanto o portal ainda não tem leituras do ano corrente, os
 sensores continuam mostrando a última leitura do ano anterior.
@@ -188,7 +196,9 @@ dos medidores são removidos desse arquivo.
 ## Limitações conhecidas
 
 - O portal informa uma leitura por mês. Não há consumo diário nem por hora.
-- Um mês que o portal corrigir depois de importado não muda no histórico.
+- Uma correção que o portal fizer em meses anteriores ao ano passado não chega ao
+  histórico. Uma que mude só o consumo, e não a leitura, só é percebida com o Home
+  Assistant ligado.
 - O histórico importado cobre o ano atual e os 10 anteriores, no máximo.
 - Remover a integração mantém as estatísticas. Para apagá-las, use a aba
   **Estatísticas** em **Configurações → Ferramentas**.
