@@ -260,23 +260,33 @@ SENSOR_ATTRIBUTES = {
     },
 }
 SENSOR_NAMES = {
-    "reading": "Reading",
-    "monthly_consumption": "Monthly Consumption",
-    "monthly_cost": "Monthly Cost",
-    "yearly_consumption": "Yearly Consumption",
+    "en": {
+        "reading": "Reading",
+        "monthly_consumption": "Monthly Consumption",
+        "monthly_cost": "Monthly Cost",
+        "yearly_consumption": "Yearly Consumption",
+    },
+    "pt-BR": {
+        "reading": "Leitura",
+        "monthly_consumption": "Consumo Mensal",
+        "monthly_cost": "Custo Mensal",
+        "yearly_consumption": "Consumo Anual",
+    },
 }
 
 
+@pytest.mark.parametrize("existing_entry", ["en", "pt-BR"], indirect=True)
 @pytest.mark.parametrize("key", METERS)
 async def test_states_and_attributes_stay_the_same(hass, loaded_entry, key):
     code, _, name_by_user, _ = METERS[key]
+    names = SENSOR_NAMES[hass.config.language]
     for sensor, value in zip(SENSORS, EXPECTED_STATES[key], strict=True):
         state = hass.states.get(f"sensor.{key}_{sensor}")
         assert state.state == value
         assert state.attributes == {
             "attribution": "Data provided by Sistema Metragen",
             "device_class": key.split("_")[0],
-            "friendly_name": f"{name_by_user} {SENSOR_NAMES[sensor]}",
+            "friendly_name": f"{name_by_user} {names[sensor]}",
             "meter_code": code,
             "month": 2,
             "year": 2026,
